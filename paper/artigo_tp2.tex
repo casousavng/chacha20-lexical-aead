@@ -20,11 +20,22 @@
 \newtheorem{proposition}{Proposition}
 
 \lstset{
-    basicstyle=\ttfamily\scriptsize,
+    basicstyle=\ttfamily\fontsize{6.3}{7.5}\selectfont,
     breaklines=true,
+    breakatwhitespace=true,
     frame=single,
+    framesep=3pt,
+    xleftmargin=1.8em,
+    framexleftmargin=1.4em,
+    aboveskip=6pt,
+    belowskip=6pt,
+    captionpos=t,
+    belowcaptionskip=5pt,
     numbers=left,
-    numberstyle=\tiny,
+    numberstyle=\tiny\color{gray},
+    numbersep=5pt,
+    showstringspaces=false,
+    columns=flexible,
     keywordstyle=\color{blue}\bfseries,
     commentstyle=\color{gray}\itshape,
     stringstyle=\color{red!70!black}
@@ -32,6 +43,8 @@
 
 \def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
     T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\pagestyle{plain}
 
 \begin{document}
 
@@ -45,9 +58,10 @@ Email: casousa@ispgaya.pt}
 }
 
 \maketitle
+\thispagestyle{plain}
 
 \begin{abstract}
-Monitored communication channels expose a tension between confidentiality and traffic stealth: standard symmetric encryption produces high-entropy binary payloads that trigger stateless Deep Packet Inspection (DPI) heuristics, non-printable byte filters, and automated perimeter firewalls. Historical nomenclators and codebooks avoided binary framing by substituting operational terms with ordinary words, yet suffered from monoalphabetic frequency leakage, ciphertext malleability, and catastrophic key or dictionary compromise. This paper designs, formally analyzes, implements, and evaluates a pure-Python Lexical Authenticated Encryption with Associated Data (AEAD) engine requiring zero third-party libraries. Built atop RFC 8439 ChaCha20-Poly1305, the architecture decouples an operational command vocabulary from a benign cover lexicon of dimension $N$, maps tokens over the modular ring $\mathbb{Z}_N$, derives per-token shifts from ChaCha20 keystreams with exact rejection sampling, serializes the 96-bit CSPRNG nonce and 128-bit Poly1305 tag into canonical base-$N$ cover tokens, and supports authenticated randomized bucket padding. We prove a Base-$N$ Divisibility Proposition showing that non-power-of-two vocabularies such as $N=20$ induce non-canonical encoding malleability (mitigated via strict range checks) and deterministic most-significant-token distinguishers (observed empirically: only $2/20$ nonce-MSB words and $7/20$ tag-MSB words appear, $p < 10^{-100}$), whereas byte-aligned $N=256$ eliminates modulo bias, non-canonical encodings, and MSB leakage simultaneously ($256/256$ coverage, $p \ge 0.943$). The engine achieves 100\% bit-for-bit parity across all bytes of IETF RFC 8439 Sections 2.3.2 (64 bytes), 2.5.2, and 2.8.2 (114-byte ciphertext and 16-byte tag), satisfies Strict Avalanche Criterion targets ($49.91\%$ key diffusion, $t=-0.668, p=0.505$; $49.97\%$ nonce diffusion, $t=-0.258, p=0.797$), and masks an 85\%-skewed plaintext ($H=4.3202$ bits/symbol, $\chi^2=11.8, p=0.895, r_1=+0.0053$). In simulated stateless perimeter DPI trials across 10,000 packets covering short (6-word) and extended (60-word) regimes, our decoupled $\mathbb{Z}_{256}$ Lexical AEAD achieves 100\% evasion across byte-entropy ($H_b = 3.8660$ vs. $7.5673$ for raw RFC 8439), printability, and keyword-watchlist filters, while reducing wire footprint by 82.0\% ($587.4$~B vs. $3,256.2$~B) and accelerating throughput by $4.7\times$ ($444.9$~k vs. $94.2$~k tokens/s) compared to standard RFC 8439 paired with Base-256 word encoding. Across 1,000 tampering trials spanning ciphertext, nonce preamble, tag suffix, AAD, out-of-vocabulary, and non-canonical overflow attacks, authentication rejected 100.0\% of forged frames. A red-team likelihood-ratio detector separates our uniform cover-word stream from Zipf prose with 99\% to 100\% accuracy, which delimits the scheme to stateless perimeter filters.
+Standard authenticated encryption yields high-entropy binary frames that trigger stateless Deep Packet Inspection (DPI) rules and non-printable byte filters. We design, analyze, implement, and benchmark a zero-dependency pure-Python Lexical Authenticated Encryption with Associated Data (AEAD) engine over the additive group $(\mathbb{Z}_N, +)$, built atop RFC~8439 ChaCha20-Poly1305. Operational commands ($\mathcal{V}_{\text{op}}$, $M=20$) are decoupled from a benign lowercase ASCII cover lexicon ($\mathcal{V}_{\text{cover}}$, dimension $N$), with domain-separated Additional Authenticated Data (AAD), strict canonical base-$N$ framing of the 96-bit CSPRNG nonce and 128-bit Poly1305 tag (rejecting overflow, case, and whitespace mutations), and authenticated bucket padding. We prove a Base-$N$ Divisibility Proposition showing that non-power-of-two lexicons such as $N=20$ exhibit non-canonical malleability and deterministic most-significant-token distinguishers ($2/20$ nonce-MSB and $7/20$ tag-MSB coverage, $p < 10^{-100}$), whereas $N=256$ eliminates modulo bias, overflow encodings, and MSB leakage simultaneously (multi-seed KS $p \ge 0.254$). The implementation matches RFC~8439 Sections~2.3.2, 2.5.2, and~2.8.2 bit-for-bit, passes a 55-Mbit NIST SP~800-22 Rev.~1a core subset, and rejects 1,000/1,000 seven-class tampering trials. Across 22,000 simulated DPI packets, $\mathbb{Z}_{256}$ Lexical AEAD evades entropy, printability, watchlist, and dictionary-token filters ($587.5$~B vs. $3{,}256.2$~B for raw UTF-8 Base-256 at 60 words, $-82.0\%$, and $-53.5\%$ at 6 words). Against apples-to-apples unmodified RFC~8439 over 1-byte indices ($587.8$~B, $593.5$~k vs. $418.3$~k tokens/s), gains stem from closed-dictionary indexing; Base64/Base32/Hex also evade F1--F3 but fail dictionary inspection (F4). A red-team Zipf detector achieves $98.75\%$--$100\%$ accuracy, restricting stealth to stateless filters.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -57,31 +71,31 @@ Authenticated Encryption, ARX Ciphers, ChaCha20-Poly1305, Deep Packet Inspection
 \section{Introduction and Problem Formulation}
 \label{sec:intro}
 
-Modern symmetric encryption primitives prioritize provable indistinguishability and software throughput. Standardized AEAD constructions such as AES-GCM and ChaCha20-Poly1305 transform structured plaintexts into binary bitstrings statistically indistinguishable from uniform random noise \cite{rfc8439, gentile2024overlay, anyam2025empirical}.
+Modern symmetric encryption primitives prioritize provable indistinguishability and software throughput. Standardized AEAD constructions such as AES-GCM \cite{dworkin2007gcm} and ChaCha20-Poly1305 \cite{rfc8439} transform structured plaintexts into binary bitstrings indistinguishable from uniform random noise under standard assumptions \cite{bellare2000authenticated, gentile2024overlay, anyam2025empirical}.
 
 In censored, audited, or adversarial network environments, uniform binary output creates a secondary operational exposure. Payloads exhibiting high byte entropy (approaching $8.0$ bits/byte on extended frames), low printable ASCII ratios, and rigid tunnel headers are flagged immediately by Deep Packet Inspection (DPI) middleboxes, stateful perimeter firewalls, and machine-learning flow classifiers \cite{mohd2026covertchannel, sun2022deep, alazzam2026advanced}. Even when the underlying cipher resists cryptanalysis, detection of an unauthorized encrypted channel triggers throttling, packet dropping, or endpoint isolation.
 
 Overlay VPN benchmarks confirm that ChaCha20-Poly1305 excels on general-purpose processors lacking hardware cryptographic extensions such as AES-NI or ARMv8 Crypto \cite{anyam2025empirical, nianc2022symmetric}. Standard tunnel protocols nevertheless emit raw binary envelopes whose structural and statistical profiles are readily isolated by network telemetry pipelines and high-speed DPI schedulers \cite{jiang2021a, gentile2024overlay}.
 
-Classical nomenclators and substitution codebooks attempted to conceal traffic structure by replacing operational terms with ordinary lexicon entries \cite{shannon1949communication, serret2022linguistic}. Although such payloads bypass binary-format filters, static codebooks fail catastrophically against basic cryptanalysis:
+Classical nomenclators and substitution codebooks attempted to conceal traffic structure by replacing operational terms with ordinary lexicon entries \cite{shannon1949communication}. Although such payloads bypass binary-format filters (and keyword watchlists when the cover vocabulary is disjoint), static codebooks fail against basic cryptanalysis:
 \begin{enumerate}
     \item \textbf{Monoalphabetic Frequency Leakage:} Deterministic word-to-word mappings preserve plaintext term distributions, exposing operational intent to frequency analysis and known-plaintext recovery \cite{shannon1949communication}.
     \item \textbf{Absence of Per-Message State:} Static dictionaries lack nonce diversification, collapsing across all past and future sessions if the table leaks.
-    \item \textbf{Ciphertext Malleability:} Unauthenticated modular substitutions allow active Man-in-the-Middle adversaries to modify words without detection.
+    \item \textbf{Ciphertext Malleability:} Unauthenticated substitutions allow active Man-in-the-Middle adversaries to modify words without detection.
     \item \textbf{Periodic and Structural Weakness:} Short-period polyalphabetic ciphers such as Vigen\`ere collapse under index-of-coincidence analysis and autocorrelation tests, motivating modern pseudorandom stream generators resistant to linear and differential-linear attacks \cite{canteaut2025linear, todo2024differentiallinear}.
 \end{enumerate}
 
-A natural engineering baseline is to apply standard binary RFC 8439 ChaCha20-Poly1305 to UTF-8 text and map every output byte onto a 256-word benign dictionary (analogous to PGP Word List or BIP-39 encoding). While cryptographically sound, byte-level lexical encoding expands each 7-byte plaintext word into roughly 7 cover words, inflating a 60-word operational report to over $3.2$~KB and exceeding the 1,500-byte Ethernet MTU.
+A common byte-level encoding approach applies standard binary RFC~8439 ChaCha20-Poly1305 to raw UTF-8 text and maps every output byte onto a 256-word benign dictionary, analogous to the PGP Word List \cite{juola1996pgpwordlist} or BIP-39 \cite{palatinus2013bip39}. While valid for arbitrary text, raw UTF-8 lexical encoding inflates a 60-word operational report to over $3.2$~KB, exceeding the $1{,}472$-byte UDP/IPv4 Ethernet payload limit ($1{,}500$-byte MTU minus $28$~B headers). Standard ASCII armors (Base64, Base32, Hex) avoid fragmentation and satisfy entropy/printability limits, yet produce non-dictionary tokens that fail lexical token validation.
 
-To overcome both classical codebook insecurity and naive byte-to-word expansion, this paper presents a hardware-agnostic, zero-third-party-dependency Lexical AEAD engine written in pure Python 3. The design couples RFC 8439 ChaCha20-Poly1305 \cite{rfc8439, bernstein2008chacha} with direct modular encryption over $\mathbb{Z}_N$ and decouples the operational vocabulary $\mathcal{V}_{\text{op}}$ from an everyday benign cover lexicon $\mathcal{V}_{\text{cover}}$. Each operational word maps to a single cover token rather than multiple encoded UTF-8 bytes, while the 96-bit CSPRNG nonce and 128-bit Poly1305 tag serialize canonically into cover tokens.
+To study both arbitrary-modulus lexical framing and closed-vocabulary efficiency, this paper presents a hardware-agnostic, zero-third-party-dependency Lexical AEAD engine written in pure Python~3. The design couples RFC~8439 ChaCha20-Poly1305 \cite{rfc8439, bernstein2008chacha, bernstein2005poly1305} with direct additive encryption over $(\mathbb{Z}_N, +)$ and decouples the operational vocabulary $\mathcal{V}_{\text{op}}$ from an everyday benign cover lexicon $\mathcal{V}_{\text{cover}}$. Each operational word maps to a single cover token rather than multiple UTF-8 bytes, while the 96-bit CSPRNG nonce and 128-bit Poly1305 tag serialize canonically into cover tokens. Crucially, we compare directly against \emph{apples-to-apples} unmodified RFC~8439 applied to 1-byte token indices and base-20 bit-packed payloads, separating dictionary-indexing gains from modular-group framing trade-offs.
 
 Our specific contributions are fivefold:
 \begin{enumerate}
-    \item \textbf{Pure-Python Decoupled Lexical AEAD Engine:} A dependency-free implementation of RFC 8439 ChaCha20-Poly1305 over $\mathbb{Z}_N$ featuring a 256-word benign cover lexicon decoupled from sensitive operational commands, CSPRNG nonce generation (\texttt{os.urandom}), Authenticated Associated Data (AAD), strict canonical range validation, constant-time tag comparison, and authenticated randomized bucket padding. Every byte of RFC 8439 Sections 2.3.2 (64 bytes), 2.5.2, and 2.8.2 (114-byte ciphertext plus 16-byte tag) is verified bit-for-bit.
-    \item \textbf{Base-$N$ Divisibility Analysis and Anti-Malleability Proof:} We formalize the divisibility condition governing base-$N$ framing and prove empirically that non-power-of-two lexicons ($N=20$) suffer from non-canonical encoding malleability (eliminated via upper-bound checks) and severe MSB-token distinguishers ($2/20$ nonce-MSB and $7/20$ tag-MSB coverage), whereas $N=256$ eliminates all three artifacts simultaneously.
-    \item \textbf{Cryptanalytic Benchmarking with Native Hypothesis Testing:} Multi-trial empirical evaluation ($R=30$ repetitions) covering SAC diffusion, Shannon entropy, Chi-Square uniformity with exact pure-Python $p$-values, lag-1 serial autocorrelation, rejection sampling ($\Delta p = 0$), and lexicon scalability ($N \in \{16, 20, 64, 128, 256\}$).
-    \item \textbf{Head-to-Head Baseline Comparison:} Direct wire-footprint, latency, and throughput comparison against Standard RFC 8439 paired with Base-256 cover encoding, demonstrating up to 82.0\% bandwidth reduction and $4.7\times$ higher token throughput.
-    \item \textbf{Two-Regime Simulated Heuristic DPI and Multi-Vector Tamper Evaluation:} Stateless perimeter DPI experiments across 10,000 packets spanning short (6-word) and extended (60-word) payloads, decomposing byte-entropy, printability, and keyword-watchlist alerts alongside 1,000 four-vector tampering trials (100.0\% rejection).
+    \item \textbf{Pure-Python Decoupled Lexical AEAD Engine:} A dependency-free implementation of RFC~8439 ChaCha20-Poly1305 over $(\mathbb{Z}_N, +)$ supporting arbitrary $N \ge 2$ (with $N=256$ optimal cover profile), CSPRNG nonces (\texttt{os.urandom}), domain-separated Additional Authenticated Data (AAD), strict wire-canonical decoding (rejecting overflow, case, and whitespace mutations), branchless tag comparison, and authenticated bucket padding. All bytes of RFC~8439 Sections~2.3.2 (64~B), 2.5.2 (16~B), and~2.8.2 (114~B ciphertext plus 16~B tag) match bit-for-bit.
+    \item \textbf{Base-$N$ Divisibility Proof and Empirical Validation:} We formalize the divisibility condition governing base-$N$ framing and validate empirically that non-power-of-two lexicons ($N=20$) suffer from non-canonical encoding malleability and MSB-token distinguishers ($2/20$ nonce-MSB, $7/20$ tag-MSB), whereas $N=256$ eliminates all three artifacts simultaneously.
+    \item \textbf{Cryptanalytic Benchmarking with Second-Order Testing:} Multi-seed uniformity audits (Kolmogorov-Smirnov tests over $S=30$--$50$ batches), exact two-tailed $\chi^2$ checks, block avalanche plus a full $96 \times 512$ SAC matrix and lexical AEAD avalanche, permutation-invariant bigram independence, Ljung-Box $Q(10)$, and a 55-sequence ($55$~Mbit) NIST SP~800-22 Rev.~1a core subset \cite{bassham2010nist80022}.
+    \item \textbf{Fair Multi-Baseline Comparison:} Encryption and decryption throughput ($R=30$) and wire-size comparisons against raw UTF-8 RFC~8439+Base-256, \emph{unmodified RFC~8439 over 1-byte indices} (+Base-256), base-20 bit-packed RFC~8439 (+Base-256), and ASCII armors (Base64, Base32, Hex).
+    \item \textbf{Two-Regime Heuristic DPI, Red-Team LLR, and Tamper Evaluation:} Stateless inspection across 22,000 packets covering short (6-word) and extended (60-word) regimes under rules F1--F4 (isolating dictionary validation F4), 1,000 seven-class tampering trials (100.0\% rejection), and a red-team Zipf LLR detector reporting ROC AUC.
 \end{enumerate}
 
 \section{State of the Art and Related Literature}
@@ -90,39 +104,42 @@ Our specific contributions are fivefold:
 \subsection{Traffic Fingerprinting and Perimeter Inspection}
 Network defense systems detect covert or encrypted flows through structural and statistical telemetry without breaking the underlying cipher. Converting packet sequences into block-image representations allows convolutional neural classifiers to separate VPN tunnels with high precision \cite{sun2022deep}. Transformer-based website fingerprinting extends this capability by exploiting burst timing and packet-size distributions across censored VPN links \cite{alazzam2026advanced}. Production overlay deployments such as WireGuard and OpenVPN exhibit distinct flow entropy and binary framing profiles visible to passive monitors \cite{gentile2024overlay, anyam2025empirical}. Bit-level randomness heuristics flag encrypted covert payloads at perimeter gateways \cite{mohd2026covertchannel}, including clustered line-rate DPI appliances scheduled via P4 pipelines \cite{jiang2021a}. Under stringent traffic policing, short-packet covert schemes rely on channel truncation and format reshaping to lower detection probability \cite{lu2023channel}.
 
-\subsection{Linguistic Steganography and Format-Preserving Encryption}
+\subsection{Linguistic Steganography, FTE, and Format-Preserving Encryption}
 Classical secrecy theory establishes that perfect secrecy demands key entropy at least matching message entropy \cite{shannon1949communication}. Linguistic steganography embeds ciphertext within natural-language tokens for messaging channels \cite{serret2022linguistic}. Reversible frameworks leverage Bayesian masked language models to preserve grammatical coherence during embedding \cite{chang2023reversible}, while foundation-model approaches such as StegGPT and StegoZip combine large language models with character-level embedding or compression to improve payload capacity \cite{adeeb2025steggpt, jiang2025stegozip}. Nevertheless, multi-granularity neural steganalysis reliably identifies synthetic LLM-generated text distributions \cite{wang2025multiclassification}, showing that generative prose incurs substantial computational cost while remaining vulnerable to dedicated linguistic detectors.
 
-In contrast, Format-Preserving Encryption (FPE) enforces exact output domain membership without heavy neural inference. Multilayer textual schemes combine FPE with Huffman coding for structured concealment \cite{majeed2022new}, though Feistel-based FPE over small domains requires careful round bounds to prevent small-domain cryptanalytic attacks \cite{roh2026security}. Pure-Python cryptographic prototypes have likewise demonstrated practical linguistic encryption for non-Latin scripts without native binary extensions \cite{prabu2023implementation}.
+A closely related censorship-circumvention line is Format-Transforming Encryption (FTE) \cite{dyer2013protocol}, which ranks and unranks regular-language strings via deterministic finite automata so that ciphertexts match target regex specifications at line rate. Similarly, Format-Preserving Encryption (FPE) enforces exact output domain membership without neural inference. Multilayer textual schemes combine FPE with Huffman coding for structured concealment \cite{majeed2022new}, though Feistel-based FPE over small domains requires careful round bounds to prevent small-domain cryptanalytic attacks \cite{roh2026security}. Unlike FTE regex rankers (which require automaton unranking tables), our construction operates directly on fixed-size token groups $(\mathbb{Z}_N, +)$ with zero external tables beyond the 256-word lexicon.
 
 \subsection{ARX Stream Ciphers and Platform Independence}
-Ciphers built on Addition, Rotation, and XOR (ARX) primitives execute efficiently on commodity arithmetic logic units without hardware cryptographic coprocessors \cite{bernstein2008chacha, rfc8439}. Table-lookup AES implementations face cache-timing side channels on CPUs and GPUs when hardware AES-NI instructions are unavailable \cite{ahn2021trident}, motivating S-Box hardening studies \cite{topanto2022security} and S-Box-free ARX alternatives.
+Ciphers built on Addition, Rotation, and XOR (ARX) primitives execute efficiently on commodity arithmetic logic units without hardware cryptographic coprocessors \cite{bernstein2008chacha, rfc8439}. Table-lookup AES implementations face cache-timing side channels on CPUs and GPUs when hardware AES-NI instructions are unavailable \cite{ahn2021trident}, motivating S-Box-free ARX alternatives.
 
 Recent hardware and software studies confirm ARX versatility across deployment tiers. Sparse parallel prefix adders accelerate pipelined ChaCha20 silicon cores \cite{rashidi2025highperformance}, while modified quarter-round proposals investigate algebraic diffusion trade-offs \cite{kebande2023extendedchacha}. On constrained edge devices, in-memory ChaCha20 architectures suppress physical side-channel leakage \cite{aamir2021chacha20}, and hybrid ECC-ChaCha20 constructions secure medical IoT telemetry \cite{sethi2025lightweight}. Empirical RISC-V evaluations further show that ARX stream ciphers outperform unaccelerated block ciphers in cycles per byte \cite{nianc2022symmetric}, complementing standardized lightweight AEAD permutations such as Ascon \cite{dobraunig2021ascon}.
 
 \subsection{Cryptanalytic Bounds on Stream and Symmetric Primitives}
-Symmetric stream security is benchmarked against linear, differential-linear, and rotational cryptanalysis \cite{canteaut2025linear, biryukov2025linear, todo2024differentiallinear}. For reduced-round ChaCha variants, refined linear approximations and revamped differential-linear distinguishers have pushed key-recovery and distinguishing trails up to 7 rounds \cite{coutinho2021improved, dey2022revamped, beierle2022improved}, complemented by rotational and higher-order differential-linear analyses \cite{barbero2022rotational, ghafoori2024higherorder}. Parallel automated differential-linear search methods continue to advance cryptanalysis across lightweight symmetric families such as SIMON-like ciphers and GIFT \cite{lv2026automated, wang2024differentiallinear}, yet full 20-round ChaCha20 maintains a substantial security margin against all known attacks.
+Symmetric stream security is benchmarked against linear, differential-linear, and rotational cryptanalysis \cite{canteaut2025linear, biryukov2025linear, todo2024differentiallinear}. For reduced-round ChaCha variants, refined linear approximations and revamped differential-linear distinguishers have pushed key-recovery attacks up to 7 rounds \cite{coutinho2021improved, dey2022revamped, beierle2022improved} (with subsequent distinguishers reaching beyond 7 rounds in follow-up studies), complemented by rotational and higher-order differential-linear analyses \cite{barbero2022rotational, ghafoori2024higherorder}. Automated differential-linear search methods also advance analysis of SIMON-like ciphers and GIFT \cite{lv2026automated, wang2024differentiallinear}, yet full 20-round ChaCha20 maintains a wide margin. Formal AEAD composition proofs for ChaCha20-Poly1305 were established by Procter \cite{procter2014security} and tightened in the multi-user setting by Degabriele et al. \cite{degabriele2021security}, grounded in Bernstein's Poly1305 universal-hash bound \cite{bernstein2005poly1305}.
 
-Empirical diffusion and keystream uniformity distinguish robust designs from legacy or flawed generators. Legacy RC4 variants suffer from measurable avalanche and state-bias weaknesses \cite{madarrocap2021measuring}, while standardized stream ciphers such as ZUC undergo intensive design and cryptanalytic scrutiny to rule out linear and initialization biases \cite{mukherjee2021design, mukherjee2021cryptanalysis}. Unconventional heuristic models such as DNA-splicing cryptanalysis have also been explored against unknown stream generators \cite{yaseen2021splicing}. Strict Avalanche Criterion (SAC) testing remains a standard diagnostic across ARX-based sub-functions, as demonstrated recently on SHA-256 component combinations \cite{vaughn2026relaxation}.
+Empirical diffusion diagnostics also distinguish modern ciphers from legacy generators. RC4 variants suffer from avalanche and multi-stream state-bias weaknesses \cite{madarrocap2021measuring}, while standardized stream ciphers such as ZUC undergo rigorous scrutiny to rule out linear and initialization biases \cite{mukherjee2021design, mukherjee2021cryptanalysis}. Strict Avalanche Criterion (SAC) analysis, introduced by Webster and Tavares \cite{webster1985design}, remains a standard diagnostic across ARX sub-functions \cite{vaughn2026relaxation}.
 
 \subsection{Positioning Against Related Approaches}
-Table~\ref{tab:related} positions our design against the approaches discussed above along five operational axes. Entries for related work are qualitative readings of the cited descriptions (n/e: not evaluated in this work); entries for the schemes we implemented are backed by the measurements of Section~\ref{sec:eval}.
+Table~\ref{tab:related} positions our design against related concealment approaches along six axes, referencing the four stateless rules formalized in Section~\ref{sec:dpi}: byte entropy (F1), ASCII printability (F2), keyword watchlist (F3), and dictionary-token membership (F4). Entries for external work reflect qualitative readings of cited descriptions (n/e: not evaluated here); entries for implemented schemes reflect Section~\ref{sec:eval} measurements.
 
 \begin{table*}[t]
-\caption{Qualitative Positioning of Lexical AEAD Against Related Concealment Approaches}
+\caption{Qualitative Positioning of Lexical AEAD Against Related Concealment Approaches (Rules F1--F4 Defined in Sec.~\ref{sec:dpi})}
 \label{tab:related}
 \centering
 \resizebox{\textwidth}{!}{%
-\begin{tabular}{lccccc}
+\begin{tabular}{lcccccc}
 \toprule
-\textbf{Approach} & \textbf{Native AEAD} & \textbf{F1/F2 stealth} & \textbf{F3 keyword stealth} & \textbf{Single-MTU @ 60 words} & \textbf{Zipf / $n$-gram stealth} \\
+\textbf{Approach} & \textbf{Native AEAD} & \textbf{F1/F2 (Ent./Print.)} & \textbf{F3 (Watchlist)} & \textbf{F4 (Dict. Words)} & \textbf{Single-MTU @ 60w} & \textbf{Zipf / $n$-gram} \\
 \midrule
-Static codebook / nomenclator \cite{shannon1949communication} & No & Yes & No & Yes & Partial \\
-Raw RFC 8439 binary \cite{rfc8439} & Yes & No & Yes & Yes & No \\
-Feistel FPE over small domain \cite{roh2026security, majeed2022new} & No & Yes & n/e & Yes & No \\
-LLM linguistic steganography \cite{adeeb2025steggpt, jiang2025stegozip} & No & Yes & Yes & n/e & Partial \cite{wang2025multiclassification} \\
-RFC 8439 + Base-256 words (baseline) & Yes & Yes & Yes & No ($3{,}256$~B) & No \\
-\textbf{Lexical AEAD $\mathbb{Z}_{256}$ (ours)} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} ($587$~B) & \textbf{No} (Sec.~\ref{sec:redteam}) \\
+Static codebook (disjoint cover) \cite{shannon1949communication} & No & Yes & Yes & Yes & Yes & Partial \\
+Raw RFC~8439 binary \cite{rfc8439} & Yes & No & Yes & No & Yes ($487$~B) & No \\
+RFC~8439 + Base64 / Base32 / Hex (indexed) & Yes & Yes & Yes & No & Yes ($120$--$176$~B) & No \\
+Format-Transforming Encryption (FTE) \cite{dyer2013protocol} & Optional & Yes & Yes & Regex-dep. & Regex-dep. & Partial \\
+Feistel FPE over small domain \cite{roh2026security, majeed2022new} & No & Yes & n/e & Yes & Yes & No \\
+LLM linguistic steganography \cite{adeeb2025steggpt, jiang2025stegozip} & No & Yes & Yes & Yes & n/e & Partial \cite{wang2025multiclassification} \\
+RFC~8439 (UTF-8) + Base-256 words & Yes & Yes & Yes & Yes & No ($3{,}256$~B) & No \\
+RFC~8439 (Indexed 1~B / Packed) + Base-256 & Yes & Yes & Yes & Yes & Yes ($588$ / $420$~B) & No \\
+\textbf{Lexical AEAD $\mathbb{Z}_{256}$ (ours, arbitrary $N$)} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} ($588$~B) & \textbf{No} (Sec.~\ref{sec:redteam}) \\
 \bottomrule
 \end{tabular}%
 }
@@ -132,122 +149,158 @@ RFC 8439 + Base-256 words (baseline) & Yes & Yes & Yes & No ($3{,}256$~B) & No \
 \label{sec:arch}
 
 \subsection{RFC 8439 ChaCha20 State and ARX Rounds}
-ChaCha20 maintains a 512-bit internal state matrix $\mathbf{S}$ structured as sixteen 32-bit unsigned words:
+ChaCha20 maintains a 512-bit internal state matrix $\mathbf{S}$ structured as sixteen 32-bit unsigned words, shown in \eqref{eq:state}:
 \begin{equation}
-\mathbf{S}_0 = \begin{pmatrix} 
-c_0 & c_1 & c_2 & c_3 \\ 
-k_0 & k_1 & k_2 & k_3 \\ 
-k_4 & k_5 & k_6 & k_7 \\ 
-b_0 & n_0 & n_1 & n_2 
+\label{eq:state}
+\mathbf{S}_0 = \begin{pmatrix}
+c_0 & c_1 & c_2 & c_3 \\
+k_0 & k_1 & k_2 & k_3 \\
+k_4 & k_5 & k_6 & k_7 \\
+b_0 & n_0 & n_1 & n_2
 \end{pmatrix}
 \end{equation}
-where $c_0, \dots, c_3$ encode the ASCII constant \texttt{"expand 32-byte k"} in little-endian order ($0\text{x}61707865$, $0\text{x}3320646\text{e}$, $0\text{x}79622\text{d}32$, $0\text{x}6\text{b}206574$), $k_0, \dots, k_7$ store the 256-bit secret key, $b_0 \in [0, 2^{32}-1]$ is the 32-bit block counter, and $n_0, n_1, n_2$ encode the 96-bit nonce \cite{rfc8439, rashidi2025highperformance}.
+where $c_0, \dots, c_3$ encode the ASCII constant \texttt{"expand 32-byte k"} in little-endian order ($0\text{x}61707865$, $0\text{x}3320646\text{e}$, $0\text{x}79622\text{d}32$, $0\text{x}6\text{b}206574$), $k_0, \dots, k_7$ store the 256-bit secret key, $b_0 \in [0, 2^{32}-1]$ is the 32-bit block counter, and $n_0, n_1, n_2$ encode the 96-bit nonce $V$ \cite{rfc8439}.
 
-Each Quarter-Round $\text{QR}(a, b, c, d)$ applies modular 32-bit addition ($\boxplus$), bitwise XOR ($\oplus$), and circular left rotation ($\lll$):
+Each Quarter-Round $\text{QR}(a, b, c, d)$ applies modular 32-bit addition ($\boxplus$, implicitly modulo $2^{32}$), bitwise XOR ($\oplus$), and circular left rotation ($\lll$), as specified in \eqref{eq:qr1}--\eqref{eq:qr4}:
 \begin{align}
-a &\leftarrow (a \boxplus b) \pmod{2^{32}}, & d &\leftarrow (d \oplus a) \lll 16 \\
-c &\leftarrow (c \boxplus d) \pmod{2^{32}}, & b &\leftarrow (b \oplus c) \lll 12 \\
-a &\leftarrow (a \boxplus b) \pmod{2^{32}}, & d &\leftarrow (d \oplus a) \lll 8 \\
-c &\leftarrow (c \boxplus d) \pmod{2^{32}}, & b &\leftarrow (b \oplus c) \lll 7
+\label{eq:qr1}
+a &\leftarrow a \boxplus b, & d &\leftarrow (d \oplus a) \lll 16 \\
+\label{eq:qr2}
+c &\leftarrow c \boxplus d, & b &\leftarrow (b \oplus c) \lll 12 \\
+\label{eq:qr3}
+a &\leftarrow a \boxplus b, & d &\leftarrow (d \oplus a) \lll 8 \\
+\label{eq:qr4}
+c &\leftarrow c \boxplus d, & b &\leftarrow (b \oplus c) \lll 7
 \end{align}
 
-Ten double-rounds (20 rounds total, alternating 4 column and 4 diagonal quarter-rounds) produce $\mathbf{S}_{20}$. The 64-byte keystream block $\mathbf{Z}$ adds the initial state back word-wise in little-endian serialization:
+Ten double-rounds (20 rounds total, applying $\text{QR}$ to column tuples $(0,4,8,12)$, $(1,5,9,13)$, $(2,6,10,14)$, $(3,7,11,15)$ followed by diagonal tuples $(0,5,10,15)$, $(1,6,11,12)$, $(2,7,8,13)$, $(3,4,9,14)$) produce $\mathbf{S}_{20}$. The 64-byte keystream block $\mathbf{Z}$ in \eqref{eq:block} adds the initial state back word-wise in little-endian byte order:
 \begin{equation}
-\mathbf{Z} = (\mathbf{S}_{20} \boxplus \mathbf{S}_0) \pmod{2^{32}}
+\label{eq:block}
+\mathbf{Z} = \mathbf{S}_{20} \boxplus \mathbf{S}_0
 \end{equation}
 
-\subsection{Decoupled Cover Lexicon Mapping over Ring $\mathbb{Z}_N$}
-Prior lexical prototypes that encrypt operational terms back into the same tactical wordlist expose sensitive keywords (such as \texttt{atacar} or \texttt{evacuar}) directly on the wire, triggering trivial IDS watchlist rules. To eliminate semantic keyword leakage, our architecture decouples two vocabularies:
+\subsection{Decoupled Cover Lexicon Mapping over Group $(\mathbb{Z}_N, +)$}
+Lexical prototypes that encrypt operational terms back into the same tactical wordlist expose sensitive keywords (such as \texttt{atacar} or \texttt{evacuar}) directly on the wire, triggering trivial IDS watchlist rules. To eliminate keyword leakage, our architecture decouples two vocabularies:
 \begin{itemize}
-    \item An \textbf{operational plaintext lexicon} $\mathcal{V}_{\text{op}}$ of size $M \le N$ with injective index map $\psi: \mathcal{V}_{\text{op}} \hookrightarrow \mathbb{Z}_N$ (in our tactical scenario, $M=20$ commands).
-    \item A \textbf{benign cover lexicon} $\mathcal{V}_{\text{cover}} = \{w_0, \dots, w_{N-1}\}$ disjoint from $\mathcal{V}_{\text{op}}$ ($\mathcal{V}_{\text{op}} \cap \mathcal{V}_{\text{cover}} = \emptyset$), with bijection $\phi: \mathcal{V}_{\text{cover}} \to \mathbb{Z}_N$. Our optimal profile instantiates $N=256$ everyday lowercase ASCII words (objects, nature, daily logistics).
+    \item An \textbf{operational plaintext lexicon} $\mathcal{V}_{\text{op}}$ of size $M \le N$ with injective index map $\psi: \mathcal{V}_{\text{op}} \hookrightarrow \mathbb{Z}_N$ (in our tactical case study, $M=20$ commands).
+    \item A \textbf{benign cover lexicon} $\mathcal{V}_{\text{cover}} = \{w_0, \dots, w_{N-1}\}$ disjoint from $\mathcal{V}_{\text{op}}$ ($\mathcal{V}_{\text{op}} \cap \mathcal{V}_{\text{cover}} = \emptyset$), with bijection $\phi: \mathcal{V}_{\text{cover}} \to \mathbb{Z}_N$. Every entry $w \in \mathcal{V}_{\text{cover}}$ must be a non-empty, unique, lowercase ASCII string containing \emph{zero whitespace characters}, guaranteeing prefix-free space-delimited parsing. Our optimal $N=256$ profile comprises 256 everyday Portuguese nouns (3--8 characters, mean $5.68 \pm 1.05$, 23 lowercase ASCII letters, zero diacritics).
 \end{itemize}
 
-For a plaintext sequence $P = (p_0, \dots, p_{m-1}) \in \mathcal{V}_{\text{op}}^m$, the engine extracts one byte $K_i = z_i$ per token (64 tokens per ChaCha20 block, no keystream wasted) when $N \mid 256$, and otherwise 16-bit unsigned integers $K_i = (z_{2i} \ll 8) \mid z_{2i+1}$, from ChaCha20 blocks starting at counter $b_0 \ge 1$. When $2^{16} \not\equiv 0 \pmod N$, exact rejection sampling discards samples $K_i \ge L = 65,536 - (65,536 \bmod N)$ before computing $D_i = K_i \bmod N$, guaranteeing $\Pr[D_i = r] = 1/N$ ($\Delta p = 0.00$). When $N = 2^b$ with $b \le 16$ (such as $N=256$), $L = 65,536$, requiring zero rejections and strictly deterministic execution. Encryption and decryption operate over $\mathbb{Z}_N$:
+For a plaintext sequence $P = (p_0, \dots, p_{m-1}) \in \mathcal{V}_{\text{op}}^m$, displacements $D_i \in \mathbb{Z}_N$ are extracted from ChaCha20 keystream bytes $z_0, z_1, \dots$ generated from block counters $b_0 \ge 1$ ($b_0 \le 2^{32}-1$):
+\begin{itemize}
+    \item \textbf{Byte-aligned fast path ($N \mid 256$, $N \ge 2$):} Extract one byte $K_i = z_i \in [0, 255]$ per token ($L = 256$, 64 tokens per block, zero wasted keystream) and set $D_i = K_i \bmod N$ (bitwise mask $K_i \mathbin{\&} (N-1)$), requiring zero rejections and strictly deterministic execution.
+    \item \textbf{Generic 16-bit path ($N \nmid 256$, $2 \le N \le 65{,}536$):} Advance an independent sample cursor $s = 0, 1, \dots$ to form 16-bit big-endian integers $K^{(s)} = (z_{2s} \ll 8) \mid z_{2s+1}$. If $N \mid 2^{16}$, take $L = 65{,}536$ directly (zero rejections). Otherwise, exact rejection sampling discards any $K^{(s)} \ge L = 65{,}536 - (65{,}536 \bmod N)$ without advancing token index $i$, setting $D_i = K^{(s)} \bmod N$ only for accepted samples. Note that because rejections advance $s$ independently of $i$, $s \ge i$ in general.
+\end{itemize}
+In both paths, $\Pr[D_i = r] = 1/N$ for all $r \in \mathbb{Z}_N$ ($\Delta p = 0$, $\text{TVD} = 0$). Encryption and decryption operate over the finite additive cyclic group $(\mathbb{Z}_N, +)$ via \eqref{eq:enc} and \eqref{eq:dec}:
 \begin{align}
-C_i &= \phi^{-1}\left( (\psi(p_i) + D_i) \pmod N \right) \in \mathcal{V}_{\text{cover}} \\
-p_i &= \psi^{-1}\left( (\phi(C_i) - D_i) \pmod N \right) \in \mathcal{V}_{\text{op}}
+\label{eq:enc}
+C_i &= \phi^{-1}\left( (\psi(p_i) + D_i) \bmod N \right) \in \mathcal{V}_{\text{cover}} \\
+\label{eq:dec}
+p_i &= \psi^{-1}\left( (\phi(C_i) - D_i) \bmod N \right) \in \mathcal{V}_{\text{op}}
 \end{align}
-Repeated plaintext tokens map to independent cover words ($p_i = p_j \nRightarrow C_i = C_j$ for $i \neq j$), and zero operational keywords ever appear on the wire.
+where $\psi^{-1}$ is evaluated only on $\operatorname{Im}(\psi) \subseteq \mathbb{Z}_N$ after tag verification succeeds (any out-of-range residue raises \texttt{ValueError}). Repeated plaintext tokens map to independent cover words ($p_i = p_j \nRightarrow C_i = C_j$ for $i \neq j$), and no operational keyword ever appears on the wire.
 
 \subsection{Canonical Base-$N$ AEAD Framing and Divisibility Condition}
-To eliminate binary headers and authentication tags on monitored channels, the 96-bit CSPRNG nonce $V \in [0, 2^{96}-1]$ and 128-bit Poly1305 tag $T \in [0, 2^{128}-1]$ are serialized into $k = \lceil 96 / \log_2 N \rceil$ preamble tokens and $t = \lceil 128 / \log_2 N \rceil$ suffix tokens from $\mathcal{V}_{\text{cover}}$:
+To eliminate binary headers and authentication tags on monitored channels, the 96-bit CSPRNG nonce $V \in [0, 2^{96}-1]$ and 128-bit Poly1305 tag $T \in [0, 2^{128}-1]$ are converted from their 12-byte and 16-byte arrays in \emph{little-endian} unsigned order ($V = \sum_{u=0}^{11} v_u 256^u$, $T = \sum_{u=0}^{15} \tau_u 256^u$) and serialized via \eqref{eq:baseN} into $k = \lceil 96 / \log_2 N \rceil$ preamble tokens and $t = \lceil 128 / \log_2 N \rceil$ suffix tokens from $\mathcal{V}_{\text{cover}}$ (least-significant digit first):
 \begin{equation}
+\label{eq:baseN}
 V = \sum_{j=0}^{k-1} d_j N^j, \qquad T = \sum_{j=0}^{t-1} g_j N^j, \qquad d_j, g_j \in \mathbb{Z}_N
 \end{equation}
 
-Following RFC 8439 Sections 2.6 and 2.8, block counter $b_0 = 0$ derives the 32-byte one-time Poly1305 key $(r, s)$ with clamped $r$. Let $\mathcal{C}_{\text{utf8}}$ denote the canonical space-delimited ASCII/UTF-8 serialization of $(C_0, \dots, C_{m-1})$. The Poly1305 MAC evaluates over prime $2^{130}-5$ on:
+Following RFC~8439 Sections~2.6 and~2.8 \cite{rfc8439}, the \emph{first 32 bytes} of ChaCha20 block $b_0 = 0$ (discarding the trailing 32 bytes) derive the one-time Poly1305 key $(r, s)$, clamping $r$ by clearing the top four bits of bytes $\{3,7,11,15\}$ and bottom two bits of bytes $\{4,8,12\}$. To prevent cross-parameter and padded-vs-unpadded confusion, our engine prepends an explicit ASCII domain tag to caller-supplied AAD:
+\begin{equation*}
+\text{AAD}_{\text{eff}} = \texttt{"LEXAEAD|N="} \mathbin{\Vert} N \mathbin{\Vert} \texttt{"|PAD="} \mathbin{\Vert} B \mathbin{\Vert} \texttt{"|"} \mathbin{\Vert} \text{AAD}
+\end{equation*}
+where $B = 0$ denotes unpadded mode and $B = \mathcal{B}$ denotes bucket-padded mode. Let $\mathcal{C}_{\text{utf8}}$ denote the canonical single-space-delimited ASCII byte string of $(C_0, \dots, C_{m'-1})$. Because $\mathcal{V}_{\text{cover}}$ contains no whitespace, the map $(C_0, \dots, C_{m'-1}) \mapsto \mathcal{C}_{\text{utf8}}$ is strictly injective. Poly1305 evaluates modulo $2^{130}-5$ over \eqref{eq:mac}:
 \begin{equation}
-\mathcal{M} = \text{AAD} \mathbin{\Vert} \mathbf{0}_{p_1} \mathbin{\Vert} \mathcal{C}_{\text{utf8}} \mathbin{\Vert} \mathbf{0}_{p_2} \mathbin{\Vert} [\text{len}(\text{AAD})]_8 \mathbin{\Vert} [\text{len}(\mathcal{C}_{\text{utf8}})]_8
+\label{eq:mac}
+{\small \mathcal{M} = \text{AAD}_{\text{eff}} \mathbin{\Vert} \mathbf{0}_{p_1} \mathbin{\Vert} \mathcal{C}_{\text{utf8}} \mathbin{\Vert} \mathbf{0}_{p_2} \mathbin{\Vert} [|\text{AAD}_{\text{eff}}|]_8 \mathbin{\Vert} [|\mathcal{C}_{\text{utf8}}|]_8}
 \end{equation}
-producing wire packet $\text{Pkt} = \text{Preamble}_k \mathbin{\Vert} C_0 \cdots C_{m-1} \mathbin{\Vert} \text{Tag}_t \in \mathcal{V}_{\text{cover}}^{k+m+t}$.
+where $p_1 = (-|\text{AAD}_{\text{eff}}|) \bmod 16$ and $p_2 = (-|\mathcal{C}_{\text{utf8}}|) \bmod 16$ zero-pad to 16-byte boundaries, and $[|\cdot|]_8$ encodes exact \emph{byte} lengths as 64-bit little-endian unsigned integers. The emitted wire frame is $\text{Pkt} = \text{Pre}_k \mathbin{\Vert} C_0 \cdots C_{m'-1} \mathbin{\Vert} \text{Tag}_t \in \mathcal{V}_{\text{cover}}^{k+m'+t}$, illustrated in Fig.~\ref{fig:arch}.
 
-A critical subtlety arises when $N$ is not an exact power of two. For $N=20$, $k=23$ and $t=30$, yielding $20^{23} \approx 10.58 \cdot 2^{96}$ and $20^{30} \approx 3.15 \cdot 2^{128}$. This creates two cryptographic hazards:
-\begin{enumerate}
-    \item \textbf{Non-Canonical Encoding Malleability:} A naive base-$N$ decoder that truncates reconstructed integers to 96 or 128 bits accepts forged encodings $V' = V + c \cdot 2^{96}$ or $T' = T + c \cdot 2^{128}$ ($c \ge 1$). An active adversary can alter all 23 nonce tokens or all 30 tag tokens and still pass Poly1305 verification. Our engine eliminates this attack for arbitrary $N$ by strictly rejecting any decoded integer satisfying $V \ge 2^{96}$ or $T \ge 2^{128}$ prior to decryption.
-    \item \textbf{Most-Significant-Token Distinguisher:} Even with canonical bounds enforced, valid integers $V < 2^{96}$ force the top base-20 digit $d_{22} = \lfloor V / 20^{22} \rfloor \in \{0, 1\}$, meaning token \#23 of every packet can take only 2 of 20 words. Likewise, $g_{29} = \lfloor T / 20^{29} \rfloor \in \{0, \dots, 6\}$ restricts the final packet token to 7 of 20 words, creating a trivial deterministic fingerprint.
-\end{enumerate}
-
-\begin{proposition}[Base-$N$ Divisibility Condition]
-For 96-bit nonces, 128-bit tags, and 16-bit keystream sampling, a Lexical AEAD packet achieves simultaneous zero modulo truncation bias ($\Delta p = 0$ without rejection sampling), zero non-canonical wire encodings ($N^k = 2^{96}$ and $N^t = 2^{128}$), and strictly uniform MSB-token distributions across $\mathcal{V}_{\text{cover}}$ if and only if $N = 2^b$ where $b \mid \gcd(96, 128, 16) = 16$, i.e., $N \in \{2, 4, 16, 256, 65536\}$.
-\end{proposition}
-
-\textit{Proof Sketch:} Zero modulo bias on 16-bit integers requires $N \mid 2^{16}$, hence $N = 2^b$ with $b \in \{1, \dots, 16\}$. Exact bijectivity and zero MSB truncation on 96-bit nonces and 128-bit tags require $N^k = 2^{bk} = 2^{96}$ and $N^t = 2^{bt} = 2^{128}$, equivalently $b \mid 96$ and $b \mid 128$. Combining all three constraints yields $b \mid \gcd(96, 128, 16) = 16$, so $b \in \{1, 2, 4, 8, 16\}$. $\square$
-
-Choosing $N = 256$ ($b = 8$) satisfies Proposition~1 with minimal practical vocabulary size, fixing $k = 12$ nonce tokens and $t = 16$ tag tokens ($28$ total metadata tokens, down from $53$ at $N=20$).
-
-\begin{figure}[htbp]
+\begin{figure}[t]
 \centering
 \resizebox{\columnwidth}{!}{%
 \begin{tikzpicture}[
-    node distance=0.85cm and 0.65cm,
-    box/.style={rectangle, draw=black, thick, fill=blue!5, rounded corners, minimum height=0.65cm, minimum width=2.2cm, align=center, font=\scriptsize},
-    op/.style={circle, draw=black, thick, fill=orange!15, minimum size=0.55cm, align=center, font=\scriptsize\bfseries},
+    box/.style={rectangle, draw=black, thick, fill=blue!5, rounded corners=2pt, minimum height=0.72cm, align=center, font=\scriptsize, inner sep=3.5pt},
+    hdr/.style={rectangle, draw=black, thick, fill=green!10, minimum height=0.66cm, align=center, font=\scriptsize, inner sep=3pt},
+    op/.style={circle, draw=black, thick, fill=orange!15, minimum size=0.68cm, align=center, font=\tiny\bfseries, inner sep=1pt},
     arr/.style={->, >=Stealth, thick}
 ]
-    \node[box] (key) {256-bit Secret Key};
-    \node[box, right=1.0cm of key] (nonce) {96-bit CSPRNG Nonce\\(\texttt{os.urandom})};
-    \node[box, below=0.55cm of $(key)!0.5!(nonce)$] (engine) {ChaCha20 Engine (RFC 8439)\\Block 0: Poly1305 OTK\\Block $\ge 1$: Keystream};
-    
-    \node[box, left=0.55cm of engine] (pre) {Canonical Nonce\\$k=12$ Cover Words};
-    \node[box, below=0.55cm of engine] (mod) {Uniform Shift in $\mathbb{Z}_{256}$\\$D_i = K_i \bmod 256$ ($\Delta p=0$)};
-    
-    \node[box, left=0.55cm of mod] (plain) {Operational Plaintext\\$p_i \in \mathcal{V}_{\text{op}} \hookrightarrow \mathbb{Z}_{256}$\\(+ Optional Bucket Pad)};
-    \node[op, below=0.55cm of mod] (add) {$+$};
-    \node[box, below=0.55cm of add] (cipher) {Ciphertext Tokens\\$C_i \in \mathcal{V}_{\text{cover}}$};
-    \node[box, right=0.55cm of cipher] (poly) {Poly1305 MAC (AAD)\\$t=16$ Cover Words};
-    
-    \node[box, fill=green!10, below=0.55cm of cipher, minimum width=7.2cm] (pkt) {Unified Lexical AEAD Packet ($100\%$ Benign Cover Words, Zero Military Terms)};
+    % Row 1: Top inputs (planar left-to-right: Nonce, Key, AAD)
+    \node[box, minimum width=2.25cm] (nonce) at (0.0, 4.5) {96-bit Nonce $V$\\(\texttt{os.urandom})};
+    \node[box, minimum width=2.35cm] (key)   at (4.7, 4.5) {256-bit Secret Key\\$K \in \{0,1\}^{256}$};
+    \node[box, minimum width=2.15cm] (aad)   at (7.9, 4.5) {AAD + Domain\\(\texttt{N}, \texttt{PAD})};
 
-    \draw[arr] (key) -- (engine);
-    \draw[arr] (nonce) -- (engine);
-    \draw[arr] (nonce) -| (pre);
-    \draw[arr] (engine) -- (mod);
-    \draw[arr] (plain) |- (add);
-    \draw[arr] (mod) -- (add);
-    \draw[arr] (add) -- (cipher);
-    \draw[arr] (engine) -| (poly);
-    \draw[arr] (cipher) -- (poly);
-    \draw[arr] (pre) |- (pkt);
-    \draw[arr] (cipher) -- (pkt);
-    \draw[arr] (poly) |- (pkt);
+    % Row 2: Nonce framing and ChaCha20 core
+    \node[box, minimum width=2.25cm] (pre)    at (0.0, 2.85) {Canonical Nonce\\$k=12$ Cover Words};
+    \node[box, minimum width=2.75cm] (engine) at (4.7, 2.85) {ChaCha20 (RFC~8439)\\$b_0{=}0$: OTK (32~B)\\$b_0{\ge}1$: Keystream};
+
+    % Row 3: Byte extraction
+    \node[box, minimum width=2.55cm] (mod) at (4.7, 1.35) {8-bit Shift in $\mathbb{Z}_{256}$\\$D_i = z_i$ ($\Delta p = 0$)};
+
+    % Row 4: Plaintext indices and modular addition
+    \node[box, minimum width=2.35cm] (plain) at (2.4, 0.05) {Plaintext Indices\\$\psi(p_i) \in \mathbb{Z}_{256}$ (+ Pad)};
+    \node[op]                        (add)   at (4.7, 0.05) {$+$\\[-2pt]$\scriptstyle 256$};
+
+    % Row 5: Ciphertext tokens and Poly1305 MAC
+    \node[box, minimum width=2.35cm] (cipher) at (4.7, -1.2) {Ciphertext Tokens\\$C_i \in \mathcal{V}_{\text{cover}}$};
+    \node[box, minimum width=2.30cm] (poly)   at (7.9, -1.2) {Poly1305 MAC\\$t=16$ Cover Words};
+
+    % Row 6: Unified 3-part wire frame (zero overlap)
+    \node[hdr, minimum width=2.25cm] (pkt_p) at (0.0, -2.55) {$\text{Pre}_{12}$ (Nonce)};
+    \node[hdr, minimum width=4.60cm, anchor=west] (pkt_c) at (pkt_p.east) {$C_0 \ \cdots \ C_{m'-1}$ (Benign Cover Words)};
+    \node[hdr, minimum width=2.30cm, anchor=west] (pkt_t) at (pkt_c.east) {$\text{Tag}_{16}$ (MAC)};
+    \node[font=\tiny\itshape, below=2pt of pkt_c] {Unified Single-Space Lowercase ASCII Packet (Zero Operational Keywords)};
+
+    % Planar edges (zero box crossings)
+    \draw[arr] (nonce.south) -- (pre.north);
+    \draw[arr] (nonce.south) ++(0.65,0) -- ++(0,-0.32) -| ($(engine.north)+(-0.85,0)$);
+    \draw[arr] (key.south) -- (engine.north);
+    \draw[arr] (engine.south) -- (mod.north);
+    \draw[arr] (mod.south) -- (add.north);
+    \draw[arr] (plain.east) -- (add.west);
+    \draw[arr] (add.south) -- (cipher.north);
+    \draw[arr] (engine.east) -- ++(0.95,0) node[midway, above, font=\tiny] {OTK} |- ($(poly.north)+(-0.6,0.38)$) -- ($(poly.north)+(-0.6,0)$);
+    \draw[arr] (aad.south) -- (poly.north);
+    \draw[arr] (cipher.east) -- (poly.west);
+    \draw[arr] (pre.south) -- (pkt_p.north);
+    \draw[arr] (cipher.south) -- (cipher.south |- pkt_c.north);
+    \draw[arr] (poly.south) -- (poly.south |- pkt_t.north);
 \end{tikzpicture}%
 }
-\caption{Decoupled Lexical AEAD architecture ($N=256$ optimal profile): CSPRNG nonce framing, ChaCha20 modular masking over $\mathbb{Z}_{256}$, and RFC 8439 Poly1305 authentication with AAD.}
+\caption{Decoupled Lexical AEAD architecture ($N=256$ optimal profile): planar routing of CSPRNG nonce framing, domain-separated AAD, ChaCha20 additive masking over $(\mathbb{Z}_{256}, +)$, and RFC~8439 Poly1305 authentication.}
 \label{fig:arch}
 \end{figure}
 
-\subsection{Security Analysis: IND-CPA and INT-CTXT Reduction Sketch}
-Because our construction modifies RFC 8439 by replacing byte-wise XOR with modular addition over $\mathbb{Z}_N$ and base-$N$ serialization, security must be established explicitly rather than assumed by association:
+A structural subtlety arises when $N$ is not an exact power of two. For $N=20$, $k=23$ and $t=30$, yielding $20^{23} \approx 10.59 \cdot 2^{96}$ (exact $10.5879$) and $20^{30} \approx 3.16 \cdot 2^{128}$ (exact $3.1554$). This induces two hazards:
+\begin{enumerate}
+    \item \textbf{Non-Canonical Encoding Malleability:} A naive base-$N$ decoder that truncates reconstructed integers to 96 or 128 bits accepts forged encodings $V' = V + c \cdot 2^{96}$ ($1 \le c < (N^k - V)/2^{96}$) or $T' = T + c \cdot 2^{128}$ ($1 \le c < (N^t - T)/2^{128}$). Because $2^{96} \equiv 16 \pmod{20}$, an active adversary can modify up to all 23 nonce tokens or all 30 tag tokens and still pass Poly1305 verification. Our engine eliminates this attack for any $N$ by rejecting every decoded integer with $V \ge 2^{96}$ or $T \ge 2^{128}$ prior to decryption.
+    \item \textbf{Most-Significant-Token Distinguisher:} Even with canonical bounds enforced, valid integers $V < 2^{96}$ force the top base-20 digit $d_{22} = \lfloor V / 20^{22} \rfloor \in \{0, 1\}$, meaning token \#23 of every packet takes only 2 of 20 words. Likewise, $g_{29} = \lfloor T / 20^{29} \rfloor \in \{0, \dots, 6\}$ restricts the final packet token to 7 of 20 words, creating a deterministic structural fingerprint.
+\end{enumerate}
+
+\begin{proposition}[Base-$N$ Divisibility Condition]
+Let $N \ge 2$ be the cover lexicon size and $w \in \{8, 16\}$ be the raw keystream sample width in bits. For 96-bit nonces and 128-bit tags, a Lexical AEAD packet simultaneously achieves zero modulo truncation bias without rejection sampling ($N \mid 2^w$), zero non-canonical base-$N$ wire encodings ($N^k = 2^{96}$ and $N^t = 2^{128}$), and strictly uniform MSB-token distributions across $\mathcal{V}_{\text{cover}}$ if and only if $N = 2^b$ with $b \mid \gcd(96, 128, w) = w$: i.e., $N \in \{2, 4, 16, 256\}$ for 8-bit sampling ($w=8$) and additionally $N = 65{,}536$ for 16-bit sampling ($w=16$).
+\end{proposition}
+
+\textit{Proof Sketch:} Zero modulo bias on $w$-bit uniform draws requires $N \mid 2^w$; by unique factorization and $N \ge 2$, $N = 2^b$ with $b \in \{1, \dots, w\}$. Exact bijectivity and zero MSB truncation on 96-bit nonces and 128-bit tags require $2^{bk} = 2^{96}$ and $2^{bt} = 2^{128}$, equivalently $b \mid 96$ and $b \mid 128$. Combining constraints yields $b \mid \gcd(96, 128, w) = w$ since $w \in \{8, 16\}$ divides $\gcd(96, 128) = 32$. $\square$
+
+Although $N = 16$ ($b = 4$) satisfies Proposition~1, it cannot injectively embed our $M = 20$ operational commands. Choosing $N = 256$ ($b = 8$) is the smallest vocabulary satisfying Proposition~1 with $N \ge M = 20$, fixing $k = 12$ nonce tokens and $t = 16$ tag tokens (28 metadata tokens, down from 53 at $N=20$).
+
+\subsection{Security Analysis: Multi-Query IND-CPA and INT-CTXT Sketch}
+Because our construction replaces byte-wise XOR with modular addition over $(\mathbb{Z}_N, +)$ and base-$N$ serialization, we sketch the reductions explicitly following Bellare and Namprempre \cite{bellare2000authenticated} and Procter \cite{procter2014security} (see \cite{degabriele2021security} for multi-user bounds):
 \begin{itemize}
-    \item \textbf{Confidentiality (Nonce-Respecting IND-CPA):} Under the assumption that ChaCha20 is a secure pseudorandom function (PRF) and nonces never repeat under key $K$, the blocks for $b_0 \ge 1$ are computationally indistinguishable from uniform random bytes. When $N=2^b$ ($b \le 16$) or exact rejection sampling is enabled, each displacement $D_i$ is strictly uniform in $\mathbb{Z}_N$ and independent of both $p_i$ and the Poly1305 key (derived from $b_0 = 0$). Because $(\mathbb{Z}_N, +)$ is a finite group, $(\psi(p_i) + D_i) \bmod N$ is a one-time pad over $\mathbb{Z}_N$ for each position $i$, reducing IND-CPA advantage directly to the PRF advantage of ChaCha20.
-    \item \textbf{Ciphertext Integrity (INT-CTXT / Non-Malleability):} Suppose an adversary produces a forged packet $\text{Pkt}' = (\text{Pre}', C', \text{Tag}') \neq \text{Pkt}$ or alters $\text{AAD}'$. Canonical range checks enforce strict injectivity on $[0, 2^{96}-1]$ and $[0, 2^{128}-1]$, rejecting any non-canonical or out-of-vocabulary mutation immediately. If $\text{Pre}' \neq \text{Pre}$ represents a distinct valid 96-bit nonce, the derived Poly1305 key $(r', s')$ is fresh and unpredictable under ChaCha20 PRF security. If $\text{Pre}' = \text{Pre}$ and $(\mathcal{C}'_{\text{utf8}}, \text{AAD}') \neq (\mathcal{C}_{\text{utf8}}, \text{AAD})$, forging a valid tag reduces directly to the $\epsilon$-almost-$\Delta$-universal bound of Poly1305 ($\le 8 \lceil |\mathcal{M}|/16 \rceil / 2^{106}$ per forgery attempt \cite{rfc8439}). Because decryption returns plaintext only after constant-time tag verification succeeds, the scheme achieves INT-CTXT and zero wire malleability.
+    \item \textbf{Confidentiality (Nonce-Respecting IND-CPA):} Suppose a challenger makes $q_e$ encryption queries with distinct 96-bit nonces under key $K$. Replacing ChaCha20$(K, \cdot)$ with a random function introduces at most the PRF advantage $\operatorname{Adv}^{\text{prf}}_{\text{ChaCha20}}$. Blocks $b_0 \ge 1$ are then uniform and independent of Poly1305 one-time keys ($b_0 = 0$). Under either $N \mid 2^w$ or exact rejection sampling, every $D_i$ is strictly uniform in $\mathbb{Z}_N$. Because $(\mathbb{Z}_N, +)$ is a finite group, $(\psi(p_i) + D_i) \bmod N$ is a one-time pad over $\mathbb{Z}_N$ at every position $i$, leaking only the padded length $m'$.
+    \item \textbf{Ciphertext Integrity (Nonce-Respecting INT-CTXT / Zero Wire Malleability):} Consider an adversary making $q_e$ encryption queries $\{(\text{Pre}^{(j)}, C^{(j)}, \text{Tag}^{(j)}, \text{AAD}^{(j)})\}_{j=1}^{q_e}$ with distinct nonces and $q_v$ forgery attempts $(\text{Pkt}', \text{AAD}')$. Strict string parsing (no case or whitespace folding) and canonical range checks ($V' < 2^{96}$, $T' < 2^{128}$) enforce a bijection between accepted wire strings and tuples $(V', \mathcal{C}'_{\text{utf8}}, T')$. For each fresh query $(\text{Pkt}', \text{AAD}') \notin \{(\text{Pkt}^{(j)}, \text{AAD}^{(j)})\}$:
+    (i) if $V' \neq V^{(j)}$ for all $j$, the one-time pad $s'$ from block $(b_0=0, V')$ is fresh and uniform, so forging $T'$ succeeds with probability $2^{-128}$;
+    (ii) if $V' = V^{(j)}$ and $(\mathcal{C}'_{\text{utf8}}, \text{AAD}'_{\text{eff}}) = (\mathcal{C}^{(j)}_{\text{utf8}}, \text{AAD}^{(j)}_{\text{eff}})$, then necessarily $T' \neq T^{(j)}$ and verification fails with probability $1$;
+    (iii) if $V' = V^{(j)}$ and $(\mathcal{C}'_{\text{utf8}}, \text{AAD}'_{\text{eff}}) \neq (\mathcal{C}^{(j)}_{\text{utf8}}, \text{AAD}^{(j)}_{\text{eff}})$, injectivity of $\mathcal{M}$ in \eqref{eq:mac} reduces forgery to the $\epsilon$-almost-$\Delta$-universal bound of Poly1305, at most $8 \lceil |\mathcal{M}_{\max}| / 16 \rceil / 2^{106}$ per attempt \cite{bernstein2005poly1305, procter2014security}. Summing over $q_v$ attempts bounds $\operatorname{Adv}^{\text{int-ctxt}} \le \operatorname{Adv}^{\text{prf}}_{\text{ChaCha20}} + q_v \cdot 8 \lceil |\mathcal{M}_{\max}| / 16 \rceil / 2^{106}$. Decryption releases plaintext only after tag verification succeeds.
 \end{itemize}
 
 \subsection{Asymptotic Complexity and Expansion Dynamics}
-For an operational payload of $m$ tokens and cover dimension $N$, the wire token count is $L(m, N) = m + \lceil 96 / \log_2 N \rceil + \lceil 128 / \log_2 N \rceil$, giving expansion ratio $\beta(m, N) = L(m, N) / m$. Table~\ref{tab:expansion} quantifies $\beta(m, N)$ across vocabulary dimensions. At $N=256$, fixed metadata drops to 28 tokens, approaching unity ($\beta = 1.14\times$) at $m=200$.
+For an unpadded payload of $m$ tokens and cover size $N$, wire token count is $L(m, N) = m + \lceil 96 / \log_2 N \rceil + \lceil 128 / \log_2 N \rceil$, with expansion ratio $\beta(m, N) = L(m, N) / m$. Table~\ref{tab:expansion} quantifies $\beta(m, N)$ across vocabulary sizes. At $N=256$, fixed metadata drops to 28 tokens, approaching unity ($\beta = 1.14\times$) at $m=200$.
 
-\begin{table}[htbp]
+\begin{table}[t]
 \caption{Lexical Expansion Ratio $\beta(m, N)$ and Base-$N$ Framing Properties}
 \label{tab:expansion}
 \centering
@@ -266,17 +319,18 @@ $\mathbf{N = 256}$ & $\mathbf{12 + 16 = 28}$ \textbf{tok} & $\mathbf{3.80\times}
 }
 \end{table}
 
-Computationally, generating keystream for $m$ tokens consumes $\lceil m / 64 \rceil$ ChaCha20 blocks for $N \mid 256$ (one byte per token; $\lceil 2m / 64 \rceil$ for the generic 16-bit path) plus $1$ block ($b_0=0$) for the Poly1305 key, totaling $10(1 + \lceil m / 64 \rceil)$ double-rounds ($20(1 + \lceil m / 64 \rceil)$ ARX rounds). Poly1305 executes $\lceil |\mathcal{M}| / 16 \rceil$ modular multiply-accumulate operations in $\mathbb{F}_{2^{130}-5}$. For power-of-two lexicons ($N \in \{16, 256\}$), encryption runs in strictly deterministic $O(m)$ time; under rejection sampling for arbitrary $N$, runtime is expected $O(m)$ (Las Vegas). Our buffered pure-Python reference engine allocates $O(m)$ auxiliary memory for token and MAC buffers, while a streaming C/Rust port can operate in $O(1)$ auxiliary space.
+Generating keystream for $m$ tokens consumes $\lceil m / 64 \rceil$ ChaCha20 blocks when $N \mid 256$ (one byte/token) plus $1$ block ($b_0=0$) for the Poly1305 key, totaling $10(1 + \lceil m / 64 \rceil)$ double-rounds ($20(1 + \lceil m / 64 \rceil)$ ARX rounds). For the generic 16-bit path, $\lceil 2m / 64 \rceil$ is a lower bound; expected consumption under rejection sampling is $\lceil 2m / (64(1 - p_{\text{reject}})) \rceil$ blocks. Poly1305 executes $\lceil |\mathcal{M}| / 16 \rceil$ multiply-accumulate steps in $\mathbb{F}_{2^{130}-5}$. For \emph{all} power-of-two lexicons ($N \in \{16, 64, 128, 256\}$), keystream extraction is strictly deterministic $O(m)$ (note $N \in \{64, 128\}$ fail only the MSB framing condition of Proposition~1, not zero modulo bias); under rejection sampling for non-powers of two, runtime is expected $O(m)$ (Las Vegas). Memory overhead is $O(m)$ in our buffered Python implementation ($O(1)$ in a streaming C/Rust port).
 
 \section{Implementation in Pure Python}
 \label{sec:impl}
 
-Minimal containers, forensic triage workstations, and air-gapped hosts often prohibit installing third-party cryptographic wheels or C toolchains. Our reference artifact runs on standard Python 3 using zero external dependencies (relying strictly on standard-library \texttt{os.urandom} for CSPRNG nonces/padding and \texttt{math} for base-$N$ bounds). The artifact comprises four self-contained modules: \texttt{poly1305.py} (RFC 8439 MAC and framing), \texttt{app.py} (ChaCha20 core, generic \texttt{LexicalAEAD} class with $N=256$ benign cover lexicon, canonical bounds, bucket padding, and RFC 8439+Base-256 baseline), \texttt{benchmark.py} (statistical suite with native $t$/$\chi^2$ $p$-values), and \texttt{experimento\_pratico\_dpi.py} (two-regime DPI heuristic simulation).
+Minimal containers, forensic triage workstations, and air-gapped hosts often prohibit installing third-party cryptographic wheels or C toolchains. Our reference artifact runs on standard Python~3 with zero external dependencies (using only standard-library \texttt{os.urandom}, \texttt{math}, and \texttt{base64} for ASCII baseline comparisons). It comprises four modules: \texttt{poly1305.py} (RFC~8439 MAC and framing), \texttt{app.py} (ChaCha20 core, generic \texttt{LexicalAEAD} class, strict canonical parsing, domain-separated bucket padding, and all RFC~8439 baselines), \texttt{benchmark.py} (statistical suite with native $t$, $\chi^2$, KS, SAC matrix, and NIST SP~800-22 tests), and \texttt{experimento\_pratico\_dpi.py} (two-regime DPI simulation, red-team LLR, UDP loopback, and 7-class tamper suite). Note that legacy Portuguese module/wrapper aliases are preserved in the repository for backward compatibility alongside the canonical English methods shown below.
 
-Listing~\ref{lst:chacha} shows the core ChaCha20 block primitive, canonical range validator, and branchless tag comparison. Bitwise masking with \texttt{0xFFFFFFFF} emulates 32-bit unsigned wrapping, and block counters are explicitly guarded against 32-bit overflow.
+Listing~\ref{lst:chacha} shows the ChaCha20 rotation and quarter-round primitives (with defensive 32-bit input masking in \texttt{rotl32}), strict canonical base-$N$ validator (with \emph{zero} case or whitespace folding), and branchless tag comparison. Block counters are explicitly guarded against 32-bit unsigned overflow.
 
-\begin{lstlisting}[language=Python, caption={Pure-Python ChaCha20 Core, Canonical Range Check, and Constant-Time Tag Comparison}, label={lst:chacha}]
+\begin{lstlisting}[language=Python, caption={ChaCha20 Core, Canonical Validator, and Tag Compare}, label={lst:chacha}]
 def rotl32(v: int, c: int) -> int:
+    v &= 0xFFFFFFFF
     return ((v << c) & 0xFFFFFFFF) | (v >> (32 - c))
 
 def quarter_round(a: int, b: int, c: int, d: int):
@@ -286,262 +340,360 @@ def quarter_round(a: int, b: int, c: int, d: int):
     c = (c + d) & 0xFFFFFFFF; b ^= c; b = rotl32(b, 7)
     return a, b, c, d
 
-def _tokens_para_bytes_canonico(self, tokens, nbytes, exp, lbl):
+def _tokens_to_bytes_canonical(
+    self, tokens: list[str], nbytes: int, exp: int, lbl: str
+) -> list[int]:
     if len(tokens) != exp:
         raise ValueError(f"{lbl}: expected {exp} tokens.")
     val = 0
-    for t in reversed(tokens):
-        tok = t.strip().lower()
-        if tok not in self.cob_para_id:
-            raise ValueError(f"Unknown token '{tok}'.")
-        val = val * self.n + self.cob_para_id[tok]
+    for tok in reversed(tokens):
+        if tok not in self.cover_to_id:
+            raise ValueError(f"Invalid token in {lbl}.")
+        val = val * self.n + self.cover_to_id[tok]
     if val >= (1 << (8 * nbytes)):
-        raise ValueError(f"Non-canonical overflow in {lbl}!")
+        raise ValueError(f"Overflow in {lbl}.")
     return [(val >> (8 * i)) & 0xFF for i in range(nbytes)]
 
 def constant_time_compare(a: list[int], b: list[int]) -> bool:
-    if len(a) != len(b): return False
+    if len(a) != len(b):
+        return False
     diff = 0
-    for x, y in zip(a, b): diff |= (x ^ y)
+    for x, y in zip(a, b):
+        diff |= (x ^ y)
     return diff == 0
 \end{lstlisting}
 
-Automated unit tests in \texttt{app.py} verify 100\% bit-for-bit parity against all 64 output bytes of RFC 8439 Section 2.3.2, the 16-byte Poly1305 vector of Section 2.5.2, and both the full 114-byte ciphertext and 16-byte tag of the Section 2.8.2 AEAD vector. Additional unit proofs confirm zero military keyword leakage under the $N=256$ cover lexicon, 100\% rejection of $+2^{96}$ nonce-overflow, $+2^{128}$ tag-overflow, and out-of-vocabulary injections (always raising uniform \texttt{ValueError} exceptions rather than unhandled \texttt{KeyError}), and exact bucket-padding length equalization. The complete open-source artifact (release \texttt{v1.1.1}, MIT license) is publicly available for independent inspection and reproduction at \url{https://tinyurl.com/2djhbhnn}.
+Nine automated unit tests (Unit Tests~0--8) inside \texttt{app.py} verify end-to-end correctness:
+\textbf{Test~0} confirms 100\% bit-for-bit parity against RFC~8439 Sections~2.3.2 (64~B), 2.5.2 (16~B), and~2.8.2 (114~B ciphertext plus 16~B tag);
+\textbf{Test~1} validates $\mathbb{Z}_{20}$ reversibility under rejection sampling;
+\textbf{Test~2} verifies decoupled $\mathbb{Z}_{256}$ Lexical AEAD with CSPRNG nonces and zero operational keyword leakage;
+\textbf{Test~3} validates AAD binding and rejection of ciphertext, nonce, tag, and AAD mutations;
+\textbf{Test~4} confirms rejection of $+2^{96}$ nonce overflow, $+2^{128}$ tag overflow, OOV injections, uppercase tokens, leading spaces, and double-space wire frames (uniformly raising \texttt{ValueError});
+\textbf{Test~5} validates bucket padding ($\mathcal{B}=64$, useful capacity 62, padded/unpadded domain separation);
+\textbf{Test~6} checks round-trip integrity of all RFC~8439 baselines;
+\textbf{Test~7} outputs a deterministic Known Answer Test (KAT) for independent cross-implementation verification (Table~\ref{tab:kat}); and
+\textbf{Test~8} exhaustively verifies $\max_{2 \le N \le 256} p_{\text{reject}} = 225 / 65{,}536 = 0.3433\%$ at $N=241$.
+
+\begin{table}[t]
+\caption{Deterministic $\mathbb{Z}_{256}$ Lexical AEAD Known Answer Test (Unit Test~7)}
+\label{tab:kat}
+\centering
+\scriptsize
+\begin{tabular}{@{}p{1.25cm}p{6.95cm}@{}}
+\toprule
+\textbf{Field} & \textbf{Value} \\
+\midrule
+Key $K$ & \texttt{000102030405060708090a0b0c0d0e0f} \texttt{101112131415161718191a1b1c1d1e1f} \\
+Nonce $V$ & \texttt{000102030405060708090a0b} (12~B, little-endian) \\
+Plaintext & \texttt{atacar norte amanha} (indices $[0, 4, 2]$) \\
+Caller AAD & \texttt{kat-v2} (domain prefix \texttt{LEXAEAD|N=256|PAD=0|}) \\
+$\text{Pre}_{12}$ & \texttt{abacate abelha abrigo acorde agenda agosto agua alface algodao alivio almoco altura} \\
+$C_0 C_1 C_2$ & \texttt{cheiro fardo almoco} \\
+$\text{Tag}_{16}$ & \texttt{escola clube bule centro bairro coluna bota carne enigma balanco etapa embate cultura corda carta eco} \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \section{Experimental Methodology and Evaluation}
 \label{sec:eval}
 
-All empirical experiments were executed on a single-threaded Apple M1 host (8 cores, 8~GB RAM, macOS 27.2.1) running standard CPython 3.14.7 without external packages, orchestrated via a single reproducibility script (\texttt{executar\_artefacto.sh}) published in the companion repository (\url{https://tinyurl.com/2djhbhnn}, release \texttt{v1.1.1}) that exports raw metrics to JSON files.
+All empirical experiments were executed single-threaded on an Apple M1 host (8 cores, 8~GB RAM, macOS~27.2.1) running standard CPython~3.15.2 with zero third-party packages, orchestrated via \texttt{executar\_artefacto.sh} (open-source MIT repository at \url{https://tinyurl.com/2djhbhnn}), which exports all raw metrics to JSON.
 
-\subsection{Strict Avalanche Criterion (SAC)}
-The Strict Avalanche Criterion requires that flipping any single input bit inverts each output bit with probability $p = 0.5$ \cite{vaughn2026relaxation, madarrocap2021measuring}. For a 512-bit ChaCha20 block, the theoretical binomial mean is $\mu = 256.00$ bits with standard deviation $\sigma = \sqrt{512 \cdot 0.25} \approx 11.31$ bits. We ran $n = 300$ randomized trials flipping 1 bit in the 256-bit key and $n = 300$ trials flipping 1 bit in the 96-bit nonce, computing exact two-tailed Student's $t$-tests natively inside \texttt{benchmark.py}.
+\subsection{Avalanche Effect, Full SAC Matrix, and AEAD Diffusion}
+Following Webster and Tavares \cite{webster1985design}, the \emph{Avalanche Effect} measures mean output Hamming weight after flipping one input bit (ideal $\mu = 256.00$ bits, $\sigma = \sqrt{512 \cdot 0.25} \approx 11.31$ bits for a 512-bit block), whereas the \emph{Strict Avalanche Criterion (SAC)} requires every entry $p_{i,j} = \Pr[\Delta y_j = 1 \mid \Delta x_i = 1]$ of the full input-to-output dependency matrix to equal $0.5$ \cite{webster1985design, vaughn2026relaxation}. We evaluate both, alongside end-to-end diffusion on the $\mathbb{Z}_{256}$ Lexical AEAD frame (Table~\ref{tab:avalanche}).
 
-\begin{table}[htbp]
-\caption{Strict Avalanche Criterion Dynamics ($n = 300$ Trials, $df = 299$)}
+\begin{table}[t]
+\caption{Block Avalanche Effect ($n=300, df=299$), Full SAC Matrix ($96 \times 512$), and Lexical AEAD Diffusion ($n=200, m=60$)}
 \label{tab:avalanche}
 \centering
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{lcccc}
 \toprule
-\textbf{Perturbation Target} & \textbf{Bit Diffusion ($\mu \pm \sigma$)} & \textbf{Ratio} & \textbf{$t$-stat} & \textbf{$p$-value} \\
+\textbf{ChaCha20 Block Perturbation} & \textbf{Hamming ($\mu \pm \sigma$)} & \textbf{Ratio} & \textbf{$t$-stat} & \textbf{$p$-value} \\
 \midrule
-Secret Key (256-bit) & $255.56 \pm 11.50$ & 49.91\% & $-0.668$ & $0.505$ \\
-Public Nonce (96-bit) & $255.84 \pm 10.75$ & 49.97\% & $-0.258$ & $0.797$ \\
-\midrule
+Secret Key (256-bit, seed~42) & $255.56 \pm 11.50$ & 49.91\% & $-0.668$ & $0.505$ \\
+Public Nonce (96-bit, seed~84) & $255.84 \pm 10.75$ & 49.97\% & $-0.258$ & $0.797$ \\
 \textit{Binomial Ideal ($H_0$)} & \textit{256.00} $\pm$ \textit{11.31} & \textit{50.00\%} & \textit{0.000} & \textit{---} \\
+\midrule
+\textbf{Full Nonce SAC Matrix} & \multicolumn{4}{l}{$96 \times 512 = 49{,}152$ cells ($100$ flips/bit): $\bar{p}=0.5001$,} \\
+(seed~101) & \multicolumn{4}{l}{$s_p = 0.0501$ (ideal $0.0500$), range $[0.25, 0.71]$, $94.23\%$ in 95\% band.} \\
+\midrule
+\textbf{Lexical AEAD $\mathbb{Z}_{256}$ Flip} & \textbf{CT Tok. $\Delta$} & \textbf{Tag Tok. $\Delta$} & \textbf{Tag Bit $\Delta$} & \textbf{Ideal Tag $\Delta$} \\
+\midrule
+1 Plaintext Token ($m=60$) & 1.67\% ($1/60$) & 99.47\% & 50.18\% & 99.61\% / 50.0\% \\
+1 Nonce Bit (96-bit $V$) & 99.58\% & 99.59\% & 50.22\% & 99.61\% / 50.0\% \\
 \bottomrule
 \end{tabular}%
 }
 \end{table}
 
-Table~\ref{tab:avalanche} shows sample means within $0.09\%$ of $256.00$ bits, yielding $p = 0.505$ (key) and $p = 0.797$ (nonce). Failing to reject $H_0: \mu = 256.00$ at $\alpha = 0.05$ confirms empirical behavior consistent with uniform binomial bit diffusion across both key and nonce perturbations.
+Table~\ref{tab:avalanche} confirms that sample block means deviate by at most $0.44$ bits from $256.00$ ($0.172\%$ relative to $256.00$, equivalent to $0.09$ percentage points of the 512-bit block), with two-tailed $t$-tests yielding $p = 0.505$ (key) and $p = 0.797$ (nonce). Across all $49{,}152$ cells of the $96 \times 512$ nonce SAC matrix ($100$ random key/nonce pairs per input bit), $\bar{p} = 0.5001$ and $s_p = 0.0501$ match the binomial standard error $\sqrt{0.25/100} = 0.0500$, with $94.23\%$ of cells falling inside $[0.402, 0.598]$. At the AEAD layer, flipping one plaintext token modifies exactly $1/60$ ($1.67\%$) ciphertext token (expected for an additive stream cipher without error propagation) while randomizing $99.47\%$ of Poly1305 tag tokens ($50.18\%$ of tag bits, matching $255/256 = 99.61\%$). Flipping one nonce bit changes $99.58\%$ of ciphertext tokens and $99.59\%$ of tag tokens. Note that ChaCha20's block diffusion is an implementation sanity check rather than a new primitive claim.
 
 \subsection{Dispersion and Serial Independence Under Skewed Input}
-To stress-test frequency masking, we synthesized a 5,000-token operational stream comprising 85\% \texttt{"atacar"} and 15\% \texttt{"base"} ($N=20$). We compared Static Substitution, modular Vigen\`ere ($L=3$), RC4 Stream Codebook \cite{madarrocap2021measuring}, and our ChaCha20 modular engine with rejection sampling enabled ($\Delta p = 0.00$). We report Shannon entropy $H(X)$, efficiency $\eta = (H / \log_2 20) \times 100\%$, Pearson's $\chi^2$ ($df = 19$) with exact upper-tail $p$-value, and lag-1 serial autocorrelation $r_1$ (95\% white-noise bound $|r_1| < 1.96/\sqrt{5000} \approx 0.0277$).
+To test frequency masking, we generated $m = 5{,}000$ i.i.d. Bernoulli($0.85$) tokens (PRNG seed~99), producing $4{,}256$ occurrences of \texttt{"atacar"} ($85.12\%$) and $744$ of \texttt{"base"} ($14.88\%$) over $N=20$. We compared Static Substitution (cyclic shift $+7 \bmod 20$), modular Vigen\`ere ($L=3$, key $[\texttt{norte}, \texttt{base}, \texttt{rio}] = [4, 3, 15]$), RC4 (drop-0, 256-bit key \cite{madarrocap2021measuring}), and ChaCha20 $\mathbb{Z}_{20}$ with rejection sampling. We report Shannon entropy $H(X)$, efficiency $\eta = (H / \log_2 20) \times 100\%$, Pearson's $\chi^2$ ($df = 19$) with both upper-tail ($p_{\text{up}}$) and two-tailed ($p_{\text{2t}} = 2\min(p_{\text{up}}, 1 - p_{\text{up}})$) $p$-values, and lag-1 serial autocorrelation $r_1$ (95\% white-noise bound $|r_1| < 1.96/\sqrt{5000} \approx 0.0277$).
 
-\begin{table}[htbp]
-\caption{Dispersion and Serial Independence on 85\%-Skewed Input ($m=5{,}000, N=20$)}
+\begin{table}[t]
+\caption{Dispersion on Bernoulli($0.85$) Input ($m=5{,}000$, $4{,}256$/$744$, $N=20$, Seed~99)}
 \label{tab:entropy}
 \centering
 \resizebox{\columnwidth}{!}{%
-\begin{tabular}{lccccc}
+\begin{tabular}{lcccccc}
 \toprule
-\textbf{Cipher Scheme} & \textbf{$H$ (bits)} & \textbf{$\eta$ (\%)} & \textbf{$\chi^2$} & \textbf{$p$-value} & \textbf{$r_1$} \\
+\textbf{Cipher Scheme} & \textbf{$H$ (bits)} & \textbf{$\eta$ (\%)} & \textbf{$\chi^2$} & \textbf{$p_{\text{up}}$} & \textbf{$p_{\text{2t}}$} & \textbf{$r_1$} \\
 \midrule
-Biased Plaintext Input       & 0.6068 & 14.04\% & 69,668.3 & $<10^{-100}$ & $+0.0162$ \\
-Static Substitution Codebook & 0.6068 & 14.04\% & 69,668.3 & $<10^{-100}$ & $+0.0162$ \\
-Vigen\`ere Modular ($L=3$)   & 2.1916 & 50.71\% & 19,891.4 & $<10^{-100}$ & $-0.4805$ \\
-RC4 Stream Codebook          & 4.3186 & 99.92\% & 23.2     & $0.231$      & $+0.0178$ \\
-\textbf{ChaCha20 $\mathbb{Z}_{20}$ (RS)} & \textbf{4.3202} & \textbf{99.96\%} & \textbf{11.8} & $\mathbf{0.895}$ & $\mathbf{+0.0053}$ \\
+Biased Plaintext Input       & 0.6068 & 14.04\% & 69,668.3 & $<10^{-100}$ & $<10^{-100}$ & $+0.0162$ \\
+Static Substitution Codebook & 0.6068 & 14.04\% & 69,668.3 & $<10^{-100}$ & $<10^{-100}$ & $+0.0162$ \\
+Vigen\`ere Modular ($L=3$)   & 2.1916 & 50.71\% & 19,891.4 & $<10^{-100}$ & $<10^{-100}$ & $-0.4805$ \\
+RC4 Stream Codebook          & 4.3186 & 99.92\% & 23.2     & $0.231$      & $0.461$      & $+0.0178$ \\
+\textbf{ChaCha20 $\mathbb{Z}_{20}$ (RS)} & \textbf{4.3202} & \textbf{99.96\%} & \textbf{11.8} & $\mathbf{0.895}$ & $\mathbf{0.210}$ & $\mathbf{+0.0053}$ \\
 \midrule
-\textit{Expected under $H_0$} & \textit{4.3219} & \textit{100.0\%} & $\mathbb{E}=19.0$ & $\mathcal{U}(0,1)$ & \textit{0.0000} \\
+\textit{Expected under $H_0$} & \textit{4.3219} & \textit{100.0\%} & $\mathbb{E}=19.0$ & $\mathcal{U}(0,1)$ & $\mathcal{U}(0,1)$ & \textit{0.0000} \\
 \bottomrule
 \end{tabular}%
 }
 \end{table}
 
-Table~\ref{tab:entropy} confirms that Static Substitution preserves input skewness identically, while Vigen\`ere leaks severe periodic negative autocorrelation ($r_1 = -0.4805$). Note that under a true uniform null hypothesis $H_0$, the expected Pearson statistic is $\mathbb{E}[\chi^2] = df = 19.0$ (not $0.0$). Our ChaCha20 engine achieves $H = 4.3202$ bits ($\eta = 99.96\%$), $\chi^2 = 11.8$ ($p = 0.895$, well within the two-tailed acceptance interval $[8.91, 32.85]$), and $|r_1| = 0.0053 < 0.0277$.
+Table~\ref{tab:entropy} shows that Static Substitution preserves input skew identically, while Vigen\`ere leaks severe periodic autocorrelation ($r_1 = -0.4805$, close to the theoretical $-0.5$ of period-3 sequences). Note that RC4 also passes every single-stream univariate metric ($p_{\text{2t}} = 0.461$); single-sequence diagnostics cannot detect RC4's known multi-keystream biases \cite{madarrocap2021measuring}, which is why cipher choice must rely on cryptanalytic resistance rather than univariate tests alone. ChaCha20 $\mathbb{Z}_{20}$ achieves $H = 4.3202$ bits ($\eta = 99.96\%$), $\chi^2 = 11.8$ (inside the 95\% two-tailed interval $[8.91, 32.85]$, $p_{\text{2t}} = 0.210$), and $|r_1| = 0.0053 < 0.0277$. Because Pearson's $r_k$ on integer indices depends on the bijection ordering $\phi$, we also ran a permutation-invariant first-order bigram independence $\chi^2$ test ($20 \times 20$ transition matrix, $df = 361$), obtaining $\chi^2 = 344.9$ ($p_{\text{up}} = 0.721$, $p_{\text{2t}} = 0.559$).
 
-\subsection{NIST SP 800-22 Core Subset and Multi-Lag Autocorrelation}
-To complement the SAC and $\chi^2$ evidence with standardized randomness tests, we applied four tests of NIST SP 800-22 Rev.~1a implemented in pure Python (Sections 2.1 to 2.4) to $10^6$ bits formed by the $\mathbb{Z}_{256}$ ciphertext indices of an 85\%-skewed plaintext. All four pass at the NIST significance level $\alpha = 0.01$: Frequency (monobit) $p = 0.2919$, Block Frequency ($M=128$) $p = 0.6080$, Runs $p = 0.4139$, and Longest Run of Ones ($M=10{,}000$) $p = 0.8834$. Extending the lag-1 test of Table~\ref{tab:entropy}, the largest absolute serial autocorrelation over lags $1$ to $10$ of the $N=20$ ChaCha20 output is $\max_k |r_k| = 0.0244$, below the single-test 95\% bound $0.0277$. This is a four-test subset, not the full 15-test suite, and passing it supports statistical quality of the keystream-masked indices but does not constitute a security proof.
+\subsection{NIST SP 800-22 Rev.~1a Multi-Sequence Subset and Ljung-Box}
+To adhere to NIST SP~800-22 Rev.~1a Sections~4.2.1 and~4.2.2 \cite{bassham2010nist80022}, we ran a four-test core subset (Sections~2.1--2.4) over $K = 55$ independent sequences of $n = 10^6$ bits each ($55$~Mbits total), formed from $\mathbb{Z}_{256}$ ciphertext indices of 85\%-skewed plaintexts (distinct nonces). For Block Frequency (Sec.~2.2), we set $M = 20{,}000$ bits ($N = 50 < 100$ blocks, satisfying Sec.~2.2.7's $M > 0.01n$ guideline). At $\alpha = 0.01$, NIST requires passing proportion $\ge 0.99 - 3\sqrt{0.99 \cdot 0.01 / 55} = 0.9497$ ($\ge 53/55$) and decile-uniformity $P_T \ge 0.0001$:
+\begin{itemize}
+    \item \textbf{Monobit Frequency (Sec.~2.1):} $54/55$ ($0.9818$), $P_T = 0.4207$ ($\chi^2 = 9.18$).
+    \item \textbf{Block Frequency ($M = 20{,}000$, Sec.~2.2):} $55/55$ ($1.0000$), $P_T = 0.9770$ ($\chi^2 = 2.64$).
+    \item \textbf{Runs (Sec.~2.3):} $55/55$ ($1.0000$), $P_T = 0.8790$ ($\chi^2 = 4.45$).
+    \item \textbf{Longest Run of Ones ($M = 10{,}000$, Sec.~2.4):} $55/55$ ($1.0000$), $P_T = 0.2291$ ($\chi^2 = 11.73$).
+\end{itemize}
+This is a pure-Python four-test subset (not cross-validated against the C reference binary \texttt{assess} or covering all 15 tests) and serves as empirical hygiene rather than a security proof. Over lags $1$ to $10$ of the $N=20$ output in Table~\ref{tab:entropy}, $\max_k |r_k| = 0.0244$ (below both single-test $0.0277$ and Bonferroni-adjusted $0.0397$), and the joint Ljung-Box test yields $Q(10) = 6.52$ ($df = 10, p = 0.770$).
 
-\subsection{Vocabulary Scaling and MSB Distinguisher Audit}
-Table~\ref{tab:scaling} evaluates lexicon scalability across $N \in \{16, 20, 64, 128, 256\}$ on 5,000 skewed tokens, contrasting naive modular reduction against rejection sampling at $N=20$, alongside an empirical MSB-token audit over 2,000 packets validating Proposition~1.
+\subsection{Vocabulary Scaling, MSB Audit, and Multi-Seed Uniformity}
+Table~\ref{tab:scaling} evaluates scaling across $N \in \{16, 20, 64, 128, 256\}$ on the $5{,}000$-token skewed stream. Note that $N = 16$ runs only because the test input uses two distinct symbols (\texttt{atacar}/\texttt{base}), not the full $M=20$ vocabulary. We report both the max-min spread $\Delta p = p_{\max} - p_{\min}$ and Total Variation Distance $\text{TVD} = \frac{1}{2}\sum_r |\Pr[D_i = r] - 1/N|$. At $m = 5{,}000$, naive reduction at $N=20$ has non-centrality parameter $\lambda \approx 7.45 \times 10^{-5}$ (detecting $\Delta p = 1.53 \times 10^{-5}$ empirically would require $m \sim 10^9$ samples), so the minor difference between naive ($H = 4.3205$) and rejection sampling ($H = 4.3202$) reflects sampling noise; zero bias of rejection sampling is an analytical guarantee.
 
 \begin{table*}[t]
-\caption{Vocabulary Scaling ($m=5{,}000$ Skewed Tokens) and MSB-Token Structural Distinguisher Audit ($2{,}000$ Packets)}
+\caption{Vocabulary Scaling ($m=5{,}000$ Skewed Tokens, Seed~99) and MSB-Token Distinguisher Audit ($2{,}000$ Packets, Seed~2026)}
 \label{tab:scaling}
 \centering
-\begin{tabular}{lccccc|lccc}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccc|lcccc}
 \toprule
-\multicolumn{6}{c|}{\textbf{(a) Modular Lexicon Scaling Uniformity}} & \multicolumn{4}{c}{\textbf{(b) Nonce \& Tag MSB-Token Coverage ($2{,}000$ Pkts)}} \\
-\textbf{Configuration} & \textbf{$H$} & \textbf{$\log_2 N$} & \textbf{$\chi^2$ ($df$)} & \textbf{$p$-val} & \textbf{Bias $\Delta p$} & \textbf{Field / Profile} & \textbf{Observed} & \textbf{$\chi^2$} & \textbf{$p$-val} \\
+\multicolumn{7}{c|}{\textbf{(a) Modular Lexicon Scaling Uniformity (Two-Tailed $p_{\text{2t}}$)}} & \multicolumn{5}{c}{\textbf{(b) Nonce \& Tag MSB Coverage ($2{,}000$ Pkts)}} \\
+\textbf{Configuration} & \textbf{$H$} & \textbf{$\log_2 N$} & \textbf{$\chi^2$ ($df$)} & \textbf{$p_{\text{up}}$} & \textbf{$p_{\text{2t}}$} & \textbf{$\Delta p$ / TVD} & \textbf{Field / Profile} & \textbf{Obs.} & \textbf{$\chi^2$} & \textbf{$p_{\text{up}}$} & \textbf{$p_{\text{2t}}$} \\
 \midrule
-$N=16$ & 3.9985 & 4.0000 & 10.3 (15) & 0.804 & $0.00$ & $N=20$ Nonce MSB & $2 / 20$ & 18,062.7 & $<10^{-100}$ \\
-$N=20$ (Naive mod) & 4.3205 & 4.3219 & 9.6 (19) & 0.962 & $1.53\times 10^{-5}$ & $N=20$ Tag MSB & $7 / 20$ & 4,160.7 & $<10^{-100}$ \\
-$N=20$ (Rej. Sampl.) & 4.3202 & 4.3219 & 11.8 (19) & 0.895 & $0.00$ & \textbf{$N=256$ Nonce MSB} & $\mathbf{256 / 256}$ & \textbf{220.3} & \textbf{0.943} \\
-$N=64$ & 5.9895 & 6.0000 & 74.2 (63) & 0.158 & $0.00$ & \textbf{$N=256$ Tag MSB} & $\mathbf{256 / 256}$ & \textbf{199.8} & \textbf{0.996} \\
-$N=128$ & 6.9827 & 7.0000 & 121.0 (127) & 0.634 & $0.00$ & \multicolumn{4}{l}{\textit{Prop.~1 confirmed: $N=20$ leaks MSB range;}} \\
-$\mathbf{N=256}$ \textbf{(Optimal)} & \textbf{7.9649} & \textbf{8.0000} & \textbf{239.8 (255)} & \textbf{0.744} & $\mathbf{0.00}$ & \multicolumn{4}{l}{\textit{$N=256$ attains full uniform coverage ($p > 0.80$).}} \\
+$N=16$ (2-sym. input) & 3.9985 & 4.0000 & 10.3 (15) & 0.804 & 0.393 & $0$ / $0$ & $N=20$ Nonce MSB & $2/20$ & 18,062.7 & $<10^{-100}$ & $<10^{-100}$ \\
+$N=20$ (Naive mod) & 4.3205 & 4.3219 & 9.6 (19) & 0.962 & 0.075 & $1.53{\times}10^{-5}$ / $4.88{\times}10^{-5}$ & $N=20$ Tag MSB & $7/20$ & 4,064.2 & $<10^{-100}$ & $<10^{-100}$ \\
+$N=20$ (Rej. Sampl.) & 4.3202 & 4.3219 & 11.8 (19) & 0.895 & 0.210 & $0$ / $0$ & \textbf{$N=256$ Nonce MSB} & $\mathbf{256/256}$ & \textbf{220.3} & \textbf{0.943} & \textbf{0.113} \\
+$N=64$ & 5.9895 & 6.0000 & 74.2 (63) & 0.158 & 0.317 & $0$ / $0$ & \textbf{$N=256$ Tag MSB} & $\mathbf{256/256}$ & \textbf{266.9} & \textbf{0.292} & \textbf{0.584} \\
+$N=128$ & 6.9827 & 7.0000 & 121.0 (127) & 0.634 & 0.732 & $0$ / $0$ & \multicolumn{5}{l}{\textit{Multi-seed KS vs.\ $\mathcal{U}(0,1)$ (Sec.~\ref{sec:eval}-D): Stream $p{=}0.453$ (49/50);}} \\
+$\mathbf{N=256}$ \textbf{(Optimal)} & \textbf{7.9649} & \textbf{8.0000} & \textbf{239.8 (255)} & \textbf{0.744} & \textbf{0.511} & $\mathbf{0}$ / $\mathbf{0}$ & \multicolumn{5}{l}{\textit{Nonce-MSB $p{=}0.254$ (29/30); Tag-MSB $p{=}0.568$ (30/30).}} \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table*}
 
-The empirical audit confirms Proposition~1 cleanly. Although rejection sampling eliminates per-token modulo bias at $N=20$ ($\Delta p: 1.53\times 10^{-5} \to 0.00$), base-20 framing still constrains the nonce MSB token to just $2/20$ words ($\chi^2 = 18{,}062.7, p < 10^{-100}$) and the tag MSB token to $7/20$ words ($\chi^2 = 4{,}160.7, p < 10^{-100}$). Moving to $N=256$ eliminates both leaks completely, achieving full $256/256$ coverage with $p = 0.943$ (nonce MSB) and $p = 0.996$ (tag MSB).
+Under true uniformity, upper-tail $p_{\text{up}}$ values follow $\mathcal{U}(0,1)$, so extreme values near either $0$ (over-dispersion) or $1$ (under-dispersion) are equally atypical; all rows in Table~\ref{tab:scaling}(a)--(b) for $N=256$ lie inside the 95\% two-tailed interval $[212.66, 301.13]$ ($p_{\text{2t}} \ge 0.113$). To rule out single-seed fluctuations, we executed independent multi-seed batches (seed~777) and applied one-sample Kolmogorov-Smirnov tests against $\mathcal{U}(0,1)$:
+(1) $\mathbb{Z}_{256}$ stream ($S=50$ runs, $m=5{,}000$): $49/50$ pass two-tailed $\alpha=0.05$, $\bar{p}=0.563$, $D=0.119, p=0.453$;
+(2) $N=256$ Nonce-MSB ($S=30$ batches of $2{,}000$ packets): $29/30$ pass, $26/30$ reach full $256/256$ coverage (matching coupon-collector expectation $(1-(255/256)^{2000})^{256} = 90.3\%$), $\bar{p}=0.426$, $D=0.181, p=0.254$;
+(3) $N=256$ Tag-MSB ($S=30$ batches): $30/30$ pass, $28/30$ full coverage, $\bar{p}=0.536$, $D=0.140, p=0.568$.
+By contrast, Fig.~\ref{fig:msb} confirms Proposition~1 on $N=20$: base-20 framing restricts the nonce MSB to $2/20$ words ($\chi^2 = 18{,}062.7$) and the tag MSB to $7/20$ words ($\chi^2 = 4{,}064.2$, both $p < 10^{-100}$).
 
-\begin{figure}[htbp]
+\begin{figure}[t]
 \centering
 \begin{tikzpicture}
 \begin{axis}[
-    ybar, width=\columnwidth, height=5.2cm, bar width=12pt,
-    symbolic x coords={Raw RFC 8439, Ours Z256, Lex. Z20, RFC 8439+B256},
-    xtick=data, x tick label style={font=\tiny, rotate=20, anchor=east},
-    ylabel={Mean packet size (B)}, ylabel style={font=\scriptsize},
-    ymin=0, ymax=3700, nodes near coords, nodes near coords style={font=\tiny},
-    tick label style={font=\scriptsize}, enlarge x limits=0.15]
-\addplot[fill=blue!40] coordinates {(Raw RFC 8439,487.3) (Ours Z256,587.4) (Lex. Z20,855.0) (RFC 8439+B256,3256.2)};
-\draw[red, thick, dashed] (axis cs:Raw RFC 8439,1472) -- (axis cs:RFC 8439+B256,1472);
-\node[red, font=\tiny, anchor=south west] at (axis cs:Raw RFC 8439,1500) {UDP/IPv4 Ethernet payload limit (1,472 B)};
-\end{axis}
-\end{tikzpicture}
-\caption{Mean wire size per 60-word report (1,000 packets/profile) against the Ethernet single-frame limit. The byte-encoded baseline exceeds it by $2.2\times$.}
-\label{fig:mtu}
-\end{figure}
-
-\begin{figure}[htbp]
-\centering
-\begin{tikzpicture}
-\begin{axis}[
-    ybar, width=\columnwidth, height=5.2cm, bar width=3pt,
+    ybar, width=\columnwidth, height=4.7cm, bar width=3pt,
     xlabel={Cover word index of the most significant token ($N=20$)}, xlabel style={font=\scriptsize},
     ylabel={Count (2,000 packets)}, ylabel style={font=\scriptsize},
-    xmin=-0.7, xmax=19.7, ymin=0, ymax=1150, tick label style={font=\scriptsize},
+    xmin=-0.7, xmax=19.7, ymin=0, ymax=1160, tick label style={font=\scriptsize},
     legend style={font=\tiny, at={(0.98,0.98)}, anchor=north east}]
 \addplot[fill=red!50] coordinates {(0,1056) (1,944) (2,0) (3,0) (4,0) (5,0) (6,0) (7,0) (8,0) (9,0) (10,0) (11,0) (12,0) (13,0) (14,0) (15,0) (16,0) (17,0) (18,0) (19,0)};
-\addplot[fill=blue!50] coordinates {(0,309) (1,309) (2,295) (3,337) (4,324) (5,333) (6,93) (7,0) (8,0) (9,0) (10,0) (11,0) (12,0) (13,0) (14,0) (15,0) (16,0) (17,0) (18,0) (19,0)};
-\addplot[black, dashed, thick, domain=-0.7:19.7] {100};
+\addplot[fill=blue!50] coordinates {(0,295) (1,352) (2,330) (3,266) (4,309) (5,324) (6,124) (7,0) (8,0) (9,0) (10,0) (11,0) (12,0) (13,0) (14,0) (15,0) (16,0) (17,0) (18,0) (19,0)};
+\addplot[sharp plot, line legend, black, dashed, thick, update limits=false] coordinates {(-0.7,100) (19.7,100)};
 \legend{Nonce MSB, Tag MSB, Uniform (100)}
 \end{axis}
 \end{tikzpicture}
-\caption{Empirical MSB-token distribution for $N=20$: only 2 (nonce) and 7 (tag) of 20 words ever occur. At $N=256$ all 256 words occur with $p \ge 0.943$ (Table~\ref{tab:scaling}).}
+\caption{Empirical MSB-token distribution for $N=20$ ($2{,}000$ packets): only $2$ (nonce) and $7$ (tag) of $20$ cover words ever occur, versus the dashed uniform expectation of $100$. At $N=256$, all $256$ words occur uniformly (Table~\ref{tab:scaling}).}
 \label{fig:msb}
 \end{figure}
 
-\subsection{Multi-Trial Throughput and Baseline Comparison}
-To ensure fair benchmarking, we ran warmup iterations followed by $R=30$ timed repetitions per payload scale ($m \in \{50, 500, 2000\}$ operational tokens), reporting mean $\pm$ standard deviation in Table~\ref{tab:throughput}. Beyond raw ChaCha20 modular encryption, we benchmark our complete authenticated \textbf{Lexical AEAD $\mathbb{Z}_{256}$} engine directly against the standard \textbf{RFC 8439 + Base-256 Cover} baseline.
+\subsection{Multi-Trial Throughput and Fair Baseline Comparison}
+We ran 3 warmup iterations followed by $R=30$ timed repetitions using \texttt{time.perf\_counter()} (garbage collector enabled; deterministic nonce supplied so measurements reflect pure cryptographic and framing cost, excluding \texttt{os.urandom}) across $m \in \{50, 500, 2{,}000\}$ operational tokens. Beyond raw UTF-8 RFC~8439+Base-256, Table~\ref{tab:throughput} evaluates \emph{both encryption and decryption} against three additional baselines using unmodified RFC~8439: (i) 1-byte indexed operational tokens + Base-256 cover words (\emph{apples-to-apples}), (ii) exact base-20 bit-packed bytes (2-byte little-endian count header + $\lceil m \log_2 20 / 8 \rceil$ bytes) + Base-256 cover words, and (iii) 1-byte indexed tokens + Base64.
 
 \begin{table*}[t]
-\caption{Processing Throughput (Mean $\pm$ Std over $R = 30$ Trials after Warmup) and Unit Latency}
+\caption{Encryption and Decryption Throughput (Mean $\pm$ Std, $R = 30$ after 3 Warmups, \texttt{perf\_counter})}
 \label{tab:throughput}
 \centering
-\begin{tabular}{lcccc}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccc}
 \toprule
-\textbf{Cipher / AEAD Scheme} & \textbf{$m = 50$ Tokens} & \textbf{$m = 500$ Tokens} & \textbf{$m = 2{,}000$ Tokens} & \textbf{Unit Cost ($m=2{,}000$)} \\
+\textbf{Cipher / AEAD Scheme} & \textbf{Dir.} & \textbf{$m = 50$ Tokens} & \textbf{$m = 500$ Tokens} & \textbf{$m = 2{,}000$ Tokens} & \textbf{Unit Cost ($m=2{,}000$)} \\
 \midrule
-Static Substitution (Unauth.) & $44.2 \pm 3.7$ M/s & $44.3 \pm 0.2$ M/s & $46.9 \pm 0.2$ M/s & $0.02 \pm 0.00$~$\mu$s/tok \\
-Vigen\`ere $L=3$ (Unauth.) & $12.0 \pm 0.6$ M/s & $12.0 \pm 0.3$ M/s & $12.0 \pm 0.3$ M/s & $0.08 \pm 0.00$~$\mu$s/tok \\
-RC4 Stream Codebook (Unauth.) & $0.98 \pm 0.02$ M/s & $1.95 \pm 0.04$ M/s & $2.17 \pm 0.03$ M/s & $0.46 \pm 0.01$~$\mu$s/tok \\
-ChaCha20 Modular Stream ($\mathbb{Z}_{256}$) & $608.6 \pm 21.2$ k/s & $746.3 \pm 13.7$ k/s & $749.9 \pm 35.6$ k/s & $1.34 \pm 0.08$~$\mu$s/tok \\
+Static Substitution (Unauth.) & Enc & $44.1 \pm 6.7$ M/s & $43.8 \pm 1.0$ M/s & $46.0 \pm 1.7$ M/s & $0.02 \pm 0.00$~$\mu$s/tok \\
+Vigen\`ere $L=3$ (Unauth.) & Enc & $11.1 \pm 0.1$ M/s & $11.4 \pm 0.2$ M/s & $11.1 \pm 0.2$ M/s & $0.09 \pm 0.00$~$\mu$s/tok \\
+RC4 Stream Codebook (Unauth.) & Enc & $0.95 \pm 0.07$ M/s & $1.92 \pm 0.07$ M/s & $2.04 \pm 0.05$ M/s & $0.49 \pm 0.01$~$\mu$s/tok \\
+ChaCha20 Modular Stream ($\mathbb{Z}_{256}$) & Enc & $561.5 \pm 9.0$ k/s & $689.1 \pm 12.2$ k/s & $676.2 \pm 7.8$ k/s & $1.48 \pm 0.02$~$\mu$s/tok \\
 \midrule
-RFC 8439 AEAD + Base-256 Cover & $80.1 \pm 1.1$ k/s & $91.8 \pm 1.0$ k/s & $94.2 \pm 0.8$ k/s & $10.62 \pm 0.09$~$\mu$s/tok \\
-\textbf{Lexical AEAD $\mathbb{Z}_{256}$ (Ours, Full AEAD)} & $\mathbf{224.0 \pm 4.2}$ \textbf{k/s} & $\mathbf{415.7 \pm 9.8}$ \textbf{k/s} & $\mathbf{444.9 \pm 10.2}$ \textbf{k/s} & $\mathbf{2.25 \pm 0.05}$~$\boldsymbol{\mu}\mathbf{s/tok}$ \\
+RFC~8439 (UTF-8) + Base-256 Cover & Enc / Dec & $74.0$ / $71.7$ k/s & $82.6$ / $82.5$ k/s & $85.1 \pm 1.1$ / $82.7 \pm 5.7$ k/s & $11.76$ / $12.16$~$\mu$s/tok \\
+RFC~8439 (Indexed 1~B) + Base-256 & Enc / Dec & $250.8$ / $248.5$ k/s & $546.0$ / $552.3$ k/s & $593.5 \pm 8.6$ / $602.4 \pm 7.0$ k/s & $1.69$ / $1.66$~$\mu$s/tok \\
+RFC~8439 (Bit-Packed) + Base-256 & Enc / Dec & $245.1$ / $247.6$ k/s & $704.6$ / $644.0$ k/s & $684.7 \pm 6.1$ / $434.0 \pm 5.1$ k/s & $1.46$ / $2.30$~$\mu$s/tok \\
+RFC~8439 (Indexed 1~B) + Base64 & Enc / Dec & $251.5$ / $255.8$ k/s & $546.2$ / $568.7$ k/s & $599.7 \pm 6.8$ / $612.1 \pm 6.3$ k/s & $1.67$ / $1.63$~$\mu$s/tok \\
+\textbf{Lexical AEAD $\mathbb{Z}_{256}$ (Ours)} & \textbf{Enc / Dec} & $\mathbf{208.9}$ / $\mathbf{207.6}$ \textbf{k/s} & $\mathbf{394.3}$ / $\mathbf{398.7}$ \textbf{k/s} & $\mathbf{418.3 \pm 4.5}$ / $\mathbf{421.2 \pm 4.7}$ \textbf{k/s} & $\mathbf{2.39}$ / $\mathbf{2.37}$~$\boldsymbol{\mu}\mathbf{s/tok}$ \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table*}
 
-Two findings stand out. First, adding full Poly1305 authentication, AAD framing, and canonical nonce/tag serialization reduces ChaCha20 pure-Python throughput from $749.9$~k to $444.9$~k tokens/s ($2.25$~$\mu$s/token), well under 1~ms for typical 50-to-200-word operational messages. Second, our ring-based Lexical AEAD outperforms standard RFC 8439 + Base-256 Cover by $\mathbf{4.72\times}$ at $m=2{,}000$ ($444.9$~k vs. $94.2$~k tokens/s), because encrypting indexed semantic tokens consumes only 1 keystream byte per operational word rather than encrypting every UTF-8 character byte ($\sim 7.5$~bytes/word) and authenticating a much larger ciphertext body.
+Table~\ref{tab:throughput} decomposes the source of performance differences transparently:
+\begin{enumerate}
+    \item \textbf{Vs.\ Raw UTF-8 + Base-256:} Our engine achieves $2.82\times$ higher token throughput at $m=50$ ($208.9$~k vs.\ $74.0$~k tok/s) and $4.92\times$ at $m=2{,}000$ ($418.3$~k vs.\ $85.1$~k tok/s). Note that because each UTF-8 word averages $7.71$ bytes (including space), raw UTF-8 + Base-256 processes more \emph{raw input bytes} per second ($655.7$~kB/s vs.\ $418.3$~kB/s indexed).
+    \item \textbf{Vs.\ Fair Indexed RFC~8439 + Base-256:} When unmodified RFC~8439 encrypts the \emph{exact same} 1-byte indices before Base-256 cover encoding, it matches our 88-token footprint while running \textbf{$1.42\times$ faster} ($593.5$~k vs.\ $418.3$~k tok/s enc; $602.4$~k vs.\ $421.2$~k dec). This occurs because unmodified RFC~8439 authenticates $m$ raw index bytes ($2{,}000$~B), whereas our Lexical AEAD authenticates the space-delimited wire string $\mathcal{C}_{\text{utf8}}$ ($\approx 13{,}350$~B, roughly $6.7\times$ more Poly1305 blocks). Bit-packing accelerates encryption further ($684.7$~k tok/s) due to fewer ChaCha20 blocks, though big-integer division slows its decryption to $434.0$~k tok/s.
+    \item \textbf{Design Takeaway:} At $N=256$, practitioners prioritizing interoperability and maximum throughput should run \emph{unmodified RFC~8439 over indexed (or bit-packed) bytes} followed by $\phi^{-1}$ mapping. Our modular $(\mathbb{Z}_N, +)$ Lexical AEAD formulation generalizes cleanly to arbitrary non-byte-aligned lexicons ($N \neq 256$) where byte-XOR cannot preserve domain closure, and authenticates the literal ASCII wire string directly.
+\end{enumerate}
 
 \subsection{Two-Regime Simulated Heuristic DPI and Anti-Tamper Evaluation}
-To evaluate perimeter concealment honestly without conflating stateless heuristics with commercial appliances or ML flow classifiers, we implemented a controlled \textbf{simulated stateless DPI testbed} (\texttt{experimento\_pratico\_dpi.py}) evaluating three canonical middlebox rules across 10,000 packets (1,000 packets per profile across two payload regimes):
+\label{sec:dpi}
+We evaluated a controlled simulated stateless DPI testbed (\texttt{experimento\_pratico\_dpi.py}) over \textbf{22,000 packets} (1,000 packets per profile across 11 profiles and two payload regimes). Synthetic messages draw uniformly from eight 6-word tactical templates (each containing at least one watchlist term, explaining the exact $45.0$~B mean in Regime~A and $100\%$ plaintext F3 hit rate; Regime~B concatenates 10 sampled templates to form 60 words / $459.3$~B). We test four stateless rules:
 \begin{enumerate}
-    \item \textbf{F1 (Byte-Entropy Filter):} Flags payloads with $H_b \ge 6.8$ bits/byte.
-    \item \textbf{F2 (Non-Printable Ratio Filter):} Flags payloads with printable ASCII density $\rho_{\text{print}} < 85\%$.
-    \item \textbf{F3 (Operational Keyword Watchlist IDS):} Flags plaintext or lexical payloads containing sensitive tactical terms (\texttt{atacar}, \texttt{evacuar}, \texttt{reforcos}, \texttt{combustivel}, \texttt{recuar}, \texttt{urgente}).
+    \item \textbf{F1 (Byte-Entropy Filter):} Flags $H_b \ge 6.8$ bits/byte.
+    \item \textbf{F2 (Non-Printable Ratio):} Flags printable ASCII density $\rho_{\text{print}} < 85\%$.
+    \item \textbf{F3 (Operational Keyword Watchlist):} Flags tokens in \{\texttt{atacar}, \texttt{evacuar}, \texttt{reforcos}, \texttt{combustivel}, \texttt{recuar}, \texttt{urgente}\}.
+    \item \textbf{F4 (Dictionary-Token Filter):} Flags payloads failing ASCII decoding or containing any whitespace-delimited token outside the alphabetic dictionary $\mathcal{V}_{\text{op}} \cup \mathcal{V}_{\text{cover}}$.
 \end{enumerate}
 
-Crucially, we evaluate both \textbf{Regime A (Short Tactical Commands, 6 words / $\sim 45$~B)} and \textbf{Regime B (Extended Operational Reports, 60 words / $\sim 459$~B)}. In short binary frames ($\sim 73$~B), byte entropy is mathematically bounded by $\log_2(73) \approx 6.19 < 6.8$, meaning F1 never triggers on short raw binary frames; evaluating Regime B exposes the full behavior of both F1 and F2 simultaneously.
+In Regime~A (short 6-word commands, $73$~B binary), byte entropy is bounded by $\log_2(73) \approx 6.19 < 6.8$, so F1 never fires on short binary frames; Regime~B ($487.3$~B binary) triggers both F1 and F2. Table~\ref{tab:dpi_eval} reports encryption-only per-packet latency and evasion under both F1--F3 and F1--F4; Fig.~\ref{fig:mtu} contrasts Regime~B wire sizes against the $1{,}472$-byte UDP/IPv4 Ethernet payload limit.
 
 \begin{table*}[t]
-\caption{Simulated Stateless Heuristic DPI Evaluation Across Two Payload Regimes ($1{,}000$ Packets/Profile per Regime)}
+\caption{Simulated Stateless Heuristic DPI Evaluation Across Two Payload Regimes ($1{,}000$ Packets/Profile per Regime; Encryption Latency)}
 \label{tab:dpi_eval}
 \centering
-\begin{tabular}{llccccccccc}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llccccccccccc}
 \toprule
-\textbf{Regime} & \textbf{Traffic Profile} & \textbf{Mean $H_b$} & \textbf{Print.} & \textbf{Size (B)} & \textbf{Tok.} & \textbf{F1:Ent} & \textbf{F2:Bin} & \textbf{F3:IDS} & \textbf{Evade} & \textbf{Lat. ($\mu$s)} \\
+\textbf{Regime} & \textbf{Traffic Profile} & \textbf{Mean $H_b$} & \textbf{Print.} & \textbf{Size (B)} & \textbf{Tok.} & \textbf{F1} & \textbf{F2} & \textbf{F3} & \textbf{F4} & \textbf{Ev.\ 1--3} & \textbf{Ev.\ 1--4} & \textbf{Lat.\ ($\mu$s)} \\
 \midrule
-\multirow{5}{*}{\shortstack[l]{\textbf{Regime A}\\Short Cmds\\(6 words)}}
-& Plaintext Tactical & 3.6291 & 100.0\% & 45.0 & 6 & 0.0\% & 0.0\% & 100.0\% & 0.0\% & 0.1 \\
-& Raw RFC 8439 Binary & 5.9189 & 38.7\% & 73.0 & --- & 0.0\% & 100.0\% & 0.0\% & 0.0\% & 175.1 \\
-& Lexical AEAD $\mathbb{Z}_{20}$ (Legacy) & 3.8608 & 100.0\% & 443.0 & 59 & 0.0\% & 0.0\% & 100.0\% & 0.0\% & 185.8 \\
-& RFC 8439 + Base-256 Cover & 3.8586 & 100.0\% & 486.4 & 73 & 0.0\% & 0.0\% & 0.0\% & 100.0\% & 179.2 \\
-& \textbf{Lexical AEAD $\mathbb{Z}_{256}$ (Ours)} & \textbf{3.8282} & \textbf{100.0\%} & \textbf{226.4} & \textbf{34} & \textbf{0.0\%} & \textbf{0.0\%} & \textbf{0.0\%} & \textbf{100.0\%} & \textbf{181.5} \\
+\multirow{11}{*}{\shortstack[l]{\textbf{Regime A}\\Short Cmds\\(6 words)}}
+& Plaintext Tactical & 3.6291 & 100.0\% & 45.0 & 6 & 0\% & 0\% & 100\% & 0\% & 0.0\% & 0.0\% & 0.2 \\
+& Raw RFC~8439 Binary & 5.9189 & 38.7\% & 73.0 & --- & 0\% & 100\% & 0\% & 100\% & 0.0\% & 0.0\% & 195.5 \\
+& RFC~8439 (UTF-8) + Base64 & 5.4825 & 100.0\% & 99.0 & --- & 0\% & 0\% & 0\% & 100\% & 100.0\% & 0.0\% & 196.7 \\
+& RFC~8439 (Indexed 1~B) + Base64 & 4.9572 & 100.0\% & 48.0 & --- & 0\% & 0\% & 0\% & 100\% & 100.0\% & 0.0\% & 190.0 \\
+& RFC~8439 (Indexed 1~B) + Base32 & 4.5806 & 100.0\% & 56.0 & --- & 0\% & 0\% & 0\% & 100\% & 100.0\% & 0.0\% & 189.8 \\
+& RFC~8439 (Indexed 1~B) + Hex & 3.8282 & 100.0\% & 68.0 & --- & 0\% & 0\% & 0\% & 100\% & 100.0\% & 0.0\% & 189.1 \\
+& Lexical AEAD $\mathbb{Z}_{20}$ (Legacy) & 3.8626 & 100.0\% & 444.4 & 59 & 0\% & 0\% & 100\% & 0\% & 0.0\% & 0.0\% & 209.7 \\
+& RFC~8439 (UTF-8) + Base-256 & 3.8586 & 100.0\% & 486.4 & 73 & 0\% & 0\% & 0\% & 0\% & 100.0\% & 100.0\% & 197.9 \\
+& RFC~8439 (Indexed 1~B) + Base-256 & 3.8261 & 100.0\% & 226.3 & 34 & 0\% & 0\% & 0\% & 0\% & 100.0\% & 100.0\% & 191.1 \\
+& RFC~8439 (Bit-Packed) + Base-256 & 3.8295 & 100.0\% & 226.2 & 34 & 0\% & 0\% & 0\% & 0\% & 100.0\% & 100.0\% & 192.1 \\
+& \textbf{Lexical AEAD $\mathbb{Z}_{256}$ (Ours)} & \textbf{3.8264} & \textbf{100.0\%} & \textbf{226.4} & \textbf{34} & \textbf{0\%} & \textbf{0\%} & \textbf{0\%} & \textbf{0\%} & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{205.1} \\
 \midrule
-\multirow{5}{*}{\shortstack[l]{\textbf{Regime B}\\Ext. Reports\\(60 words)}}
-& Plaintext Tactical & 3.8646 & 100.0\% & 459.3 & 60 & 0.0\% & 0.0\% & 100.0\% & 0.0\% & 0.2 \\
-& Raw RFC 8439 Binary & 7.5673 & 38.3\% & 487.3 & --- & 100.0\% & 100.0\% & 0.0\% & 0.0\% & 774.7 \\
-& Lexical AEAD $\mathbb{Z}_{20}$ (Legacy) & 3.8789 & 100.0\% & 855.0 & 113 & 0.0\% & 0.0\% & 100.0\% & 0.0\% & 331.5 \\
-& RFC 8439 + Base-256 Cover & 3.8853 & 100.0\% & 3,256.2 & 487 & 0.0\% & 0.0\% & 0.0\% & 100.0\% & 786.5 \\
-& \textbf{Lexical AEAD $\mathbb{Z}_{256}$ (Ours)} & \textbf{3.8660} & \textbf{100.0\%} & \textbf{587.4} & \textbf{88} & \textbf{0.0\%} & \textbf{0.0\%} & \textbf{0.0\%} & \textbf{100.0\%} & \textbf{237.9} \\
+\multirow{11}{*}{\shortstack[l]{\textbf{Regime B}\\Ext.\ Reports\\(60 words)}}
+& Plaintext Tactical & 3.8646 & 100.0\% & 459.3 & 60 & 0\% & 0\% & 100\% & 0\% & 0.0\% & 0.0\% & 0.2 \\
+& Raw RFC~8439 Binary & 7.5673 & 38.3\% & 487.3 & --- & 100\% & 100\% & 0\% & 100\% & 0.0\% & 0.0\% & 884.4 \\
+& RFC~8439 (UTF-8) + Base64 & 5.9354 & 100.0\% & 651.0 & --- & 0\% & 0\% & 0\% & 100\% & 100.0\% & 0.0\% & 883.5 \\
+& RFC~8439 (Indexed 1~B) + Base64 & 5.5916 & 100.0\% & 120.0 & --- & 0\% & 0\% & 0\% & 100\% & 100.0\% & 0.0\% & 211.6 \\
+& RFC~8439 (Indexed 1~B) + Base32 & 4.8767 & 100.0\% & 144.0 & --- & 0\% & 0\% & 0\% & 100\% & 100.0\% & 0.0\% & 211.2 \\
+& RFC~8439 (Indexed 1~B) + Hex & 3.9375 & 100.0\% & 176.0 & --- & 0\% & 0\% & 0\% & 100\% & 100.0\% & 0.0\% & 210.0 \\
+& Lexical AEAD $\mathbb{Z}_{20}$ (Legacy) & 3.8801 & 100.0\% & 855.2 & 113 & 0\% & 0\% & 100\% & 0\% & 0.0\% & 0.0\% & 379.4 \\
+& RFC~8439 (UTF-8) + Base-256 & 3.8853 & 100.0\% & 3,256.2 & 487 & 0\% & 0\% & 0\% & 0\% & 100.0\% & 100.0\% & 900.6 \\
+& RFC~8439 (Indexed 1~B) + Base-256 & 3.8662 & 100.0\% & 587.8 & 88 & 0\% & 0\% & 0\% & 0\% & 100.0\% & 100.0\% & 213.1 \\
+& RFC~8439 (Bit-Packed) + Base-256 & 3.8556 & 100.0\% & 420.1 & 63 & 0\% & 0\% & 0\% & 0\% & 100.0\% & 100.0\% & 218.0 \\
+& \textbf{Lexical AEAD $\mathbb{Z}_{256}$ (Ours)} & \textbf{3.8661} & \textbf{100.0\%} & \textbf{587.5} & \textbf{88} & \textbf{0\%} & \textbf{0\%} & \textbf{0\%} & \textbf{0\%} & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{269.8} \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table*}
 
-Table~\ref{tab:dpi_eval} reveals three decisive operational insights:
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar, width=\columnwidth, height=4.8cm, bar width=9.5pt,
+    symbolic x coords={Idx+B64, Idx+Hex, Pack+B256, Raw Bin, Idx+B256, Ours Z256, Lex Z20, UTF8+B256},
+    xtick=data, x tick label style={font=\tiny, rotate=28, anchor=east},
+    ylabel={Mean packet size (B)}, ylabel style={font=\scriptsize},
+    ymin=0, ymax=3850,
+    nodes near coords,
+    nodes near coords style={font=\fontsize{4.7}{5.2}\selectfont, /pgf/number format/fixed, /pgf/number format/fixed zerofill, /pgf/number format/precision=1, yshift=1pt},
+    tick label style={font=\scriptsize}, enlarge x limits=0.11]
+\addplot[fill=blue!40] coordinates {
+    (Idx+B64,120.0) (Idx+Hex,176.0) (Pack+B256,420.1) (Raw Bin,487.3)
+    (Idx+B256,587.8) (Ours Z256,587.5) (Lex Z20,855.2) (UTF8+B256,3256.2)
+};
+\draw[red, thick, dashed] (axis cs:Idx+B64,1472) -- (axis cs:UTF8+B256,1472);
+\node[red, font=\tiny, anchor=south west] at (axis cs:Idx+B64,1540) {UDP/IPv4 Ethernet payload limit (1,472 B)};
+\end{axis}
+\end{tikzpicture}
+\caption{Mean wire size per 60-word report (Regime~B, 1,000 packets/profile) versus the $1{,}472$-byte UDP/IPv4 Ethernet payload limit. Raw UTF-8+Base-256 exceeds the limit by $2.2\times$, whereas all indexed schemes remain single-frame.}
+\label{fig:mtu}
+\end{figure}
+
+Four operational insights follow from Table~\ref{tab:dpi_eval} and Fig.~\ref{fig:mtu}:
 \begin{enumerate}
-    \item \textbf{Decomposition of Binary Detection:} On short commands (Regime A), Raw RFC 8439 Binary is caught exclusively by F2 (printability, 100.0\%) while F1 stays at 0.0\% ($H_b = 5.9189$). On extended reports (Regime B), binary payloads reach $H_b = 7.5673$, triggering \emph{both} F1 (100.0\%) and F2 (100.0\%).
-    \item \textbf{Necessity of Lexicon Decoupling:} Both Plaintext Tactical and legacy $\mathbb{Z}_{20}$ Lexical AEAD emit tactical words on the wire and fail F3 (100.0\% watchlist alerts). Decoupling to our benign 256-word cover lexicon reduces F3 alerts to 0.0\%.
-    \item \textbf{Wire Efficiency vs. Standard Byte-Word Encoding:} Although RFC 8439 + Base-256 Cover also achieves 100\% evasion across F1--F3, it bloats 60-word reports to $3,256.2$~B (487 tokens), exceeding the 1,500-byte Ethernet MTU by more than $2\times$ and forcing IP fragmentation. Our $\mathbb{Z}_{256}$ Lexical AEAD transmits the exact same report in $587.4$~B (88 tokens) at $237.9$~$\mu$s, achieving an \textbf{82.0\% wire-size reduction} and \textbf{$3.31\times$ lower latency} while remaining comfortably inside a single Ethernet frame (only $1.21\times$ the raw binary payload size).
+    \item \textbf{ASCII Armor vs.\ Dictionary Rule F4:} Under F1--F3 alone, Base64, Base32, and Hex achieve $100\%$ evasion at only $120$--$176$~B indexed ($651$~B raw UTF-8 Base64). Lexical cover encoding is therefore justified \emph{only} when perimeter policy also enforces token-level dictionary validity (F4), where all binary and ASCII-armored encodings score $0\%$ evasion.
+    \item \textbf{Lexicon Decoupling (F3):} Plaintext Tactical and legacy $\mathbb{Z}_{20}$ Lexical AEAD both leak tactical words and fail F3 ($100\%$ flagged); decoupling to $\mathcal{V}_{\text{cover}}$ eliminates F3 alerts ($0\%$).
+    \item \textbf{Regime~B vs.\ Regime~A Balance:} On 60-word reports (Regime~B), $\mathbb{Z}_{256}$ Lexical AEAD saves $82.0\%$ wire size ($587.5$~B vs.\ $3{,}256.2$~B, $1.21\times$ raw binary) and cuts latency $3.34\times$ ($269.8$ vs.\ $900.6~\mu$s) relative to raw UTF-8+Base-256. On short 6-word commands (Regime~A), wire savings are $53.5\%$ ($226.4$~B vs.\ $486.4$~B, $3.10\times$ raw binary), while latency is slightly higher ($205.1$ vs.\ $197.9~\mu$s) due to base-$N$ and ASCII MAC overhead.
+    \item \textbf{Indexed and Bit-Packed Baselines:} In Regime~B, unmodified RFC~8439 (Indexed 1~B) + Base-256 matches our wire size ($587.8$~B, 88 tokens) at $213.1~\mu$s ($1.27\times$ faster), while base-20 bit-packing reduces wire size by an additional $28.5\%$ to $420.1$~B (63 tokens) at $218.0~\mu$s.
 \end{enumerate}
 
-\subsection{Red-Team Self-Attack: Zipf Likelihood-Ratio Detector and UDP Loopback}
+\textbf{Multi-Class Anti-Tamper Evaluation (1,000 Trials):} We tested decryption across exactly 1,000 forged packets spanning seven explicit attack classes:
+(1) $200/200$ ciphertext token mutations ($N=256$),
+(2) $200/200$ nonce preamble mutations ($N=256$),
+(3) $200/200$ Poly1305 tag suffix mutations ($N=256$),
+(4) $100/100$ AAD modifications ($N=256$),
+(5) $100/100$ out-of-vocabulary injections ($N=256$),
+(6) $100/100$ non-canonical integer overflows tested on $N=20$ ($50/50$ nonce $+2^{96}$ and $50/50$ tag $+2^{128}$, noting overflow is structurally impossible at $N=256$ since $256^{12}=2^{96}$), and
+(7) $100/100$ wire-level formatting mutations on $N=256$ ($50/50$ uppercase token mutations and $50/50$ double-space insertions).
+All \textbf{1,000 / 1,000 (100.0\%)} forged frames were rejected via \texttt{ValueError}.
+
+\subsection{Red-Team Self-Attack: Zipf LLR Detector and UDP Loopback}
 \label{sec:redteam}
-To quantify the limit stated in our threat model rather than only assert it, we implemented an adversary that knows the cover lexicon and applies a likelihood-ratio test between a Zipf ($s=1$) prose model and the uniform model over the 256 cover words. Natural traffic is a synthetic Zipf proxy, not a real corpus, so the figures bound a best case for the attacker under that assumption. Over 1,000 trials per window, the detector flags our $\mathbb{Z}_{256}$ stream in $99.2\%$ of windows of $W=10$ tokens, $99.9\%$ at $W=20$, and $100.0\%$ at $W=40$ and $W=88$, while accepting Zipf prose in $98.3\%$, $100\%$, $100\%$, and $100\%$ of windows respectively. The scheme therefore does \emph{not} resist a linguistic-statistics adversary; its stealth claim is restricted to stateless entropy, printability and keyword filters.
+To quantify the linguistic stealth boundary, we evaluate a strong adversary who knows $\mathcal{V}_{\text{cover}}$ and the exact word rank ordering under a synthetic Zipf ($s=1$) prose proxy, applying an equal-prior log-likelihood-ratio test $\Lambda = \sum_{i=1}^W \log(p_{\text{unif}}(w_i) / p_{\text{Zipf}}(w_i)) > \tau$ with threshold $\tau = 0.0$. Over 1,000 trials per window $W$:
+at $W=10$, $\text{TPR}=99.2\%$, $\text{TNR}=98.3\%$, accuracy $= 98.75\%$, ROC $\text{AUC}=0.99916$;
+at $W=20$, $\text{TPR}=99.9\%$, $\text{TNR}=100.0\%$, accuracy $= 99.95\%$, $\text{AUC}=1.00000$;
+at $W=40$ and $W=88$, $\text{TPR}=\text{TNR}=100.0\%$, $\text{AUC}=1.00000$.
+Thus the uniform cover stream does \emph{not} resist a linguistic-statistics adversary.
 
-We also transmitted 300 datagrams per profile of 60-word reports through a real UDP socket on the loopback interface (Python \texttt{socket}) and applied F1 to F3 to the received datagrams: all 300 raw binary datagrams were flagged, none of the Base-256 or Lexical AEAD datagrams were flagged, and all 300 Base-256 datagrams exceeded the 1,472-byte Ethernet payload limit while none of ours did. This is a transport-realistic but still single-host test; reference Snort/Suricata rules for F2 and F3 are published in the artifact repository (\texttt{ids\_rules/}) but were not executed on a live sensor in this paper.
-
-Finally, across 1,000 controlled adversarial tampering trials evenly split into four attack classes (250 ciphertext mutations, 250 nonce preamble mutations, 250 Poly1305 tag mutations, and 250 AAD modifications, out-of-vocabulary injections, and $+2^{96}$ non-canonical overflow forgeries), decryption rejected \textbf{1,000 / 1,000 (100.0\%)} forged frames with zero false acceptances.
+We also transmitted 300 datagrams per profile (60-word reports, 6 key profiles) over a local UDP socket (\texttt{127.0.0.1}). Note that macOS loopback (\texttt{lo0}) has a $16{,}384$-byte MTU, so this verifies socket serialization round-trip and checks datagram length against the $1{,}472$-byte Ethernet UDP/IPv4 limit rather than inducing real IP fragmentation. Plaintext and Raw Binary triggered $300/300$ alerts; Indexed Base64 triggered $0/300$ on F1--F3 and $300/300$ on F4; UTF-8+Base-256 triggered $0/300$ on F1--F4 but all $300/300$ exceeded $1{,}472$~B; both Indexed Base-256 and our Lexical AEAD $\mathbb{Z}_{256}$ achieved $0/300$ alerts on F1--F4 with $0/300$ frames exceeding $1{,}472$~B. Reference Snort/Suricata rules remain untested on a live sensor.
 
 \section{Operational Constraints and Threat Modeling}
 \label{sec:constraints}
 
 \subsection{Two-Time Pad Hazard and Nonce Management}
-Stream ciphers lose confidentiality if a key-nonce pair is ever reused \cite{rfc8439}. Encrypting two messages $P^{(1)}$ and $P^{(2)}$ under identical $(K, N_{\text{pub}})$ cancels displacements $D_i$:
+Stream ciphers lose confidentiality if a key-nonce pair $(K, V)$ is reused \cite{rfc8439}. Encrypting two messages $p^{(1)}$ and $p^{(2)}$ under identical $(K, V)$ cancels displacements $D_i$ as shown in \eqref{eq:ttp}:
 \begin{equation}
-\phi(C_i^{(1)}) - \phi(C_i^{(2)}) \equiv \psi(P_i^{(1)}) - \psi(P_i^{(2)}) \pmod N
+\label{eq:ttp}
+\phi(C_i^{(1)}) - \phi(C_i^{(2)}) \equiv \psi(p_i^{(1)}) - \psi(p_i^{(2)}) \pmod N
 \end{equation}
-and exposes the Poly1305 one-time key $(r, s)$ to polynomial root-finding forgery. Our implementation defaults to generating a fresh 96-bit nonce per message via the operating system CSPRNG (\texttt{os.urandom(12)}) serialized as an in-band preamble. Under random 96-bit nonces, the birthday collision bound limits safe single-key volume to roughly $2^{32}$ messages (collision probability $\le 2^{-33}$); stateless high-volume deployments should rekey periodically or adopt 192-bit XChaCha20 nonces.
+and exposes the Poly1305 one-time key $(r, s)$ to polynomial root-finding forgery \cite{bernstein2005poly1305}. Our implementation generates a fresh 96-bit nonce via \texttt{os.urandom(12)}. Under random 96-bit nonces, the birthday bound limits single-key volume to roughly $2^{32}$ messages (collision probability $\le 2^{-33}$); high-volume deployments should rekey periodically or adopt 192-bit XChaCha20 nonces.
 
 \subsection{Modulo Truncation Bias and Rejection Sampling}
-Naive modular reduction $K_i \bmod N$ incurs bias $\Delta p = 1 / 65{,}536 \approx 1.526 \times 10^{-5}$ whenever $N \nmid 2^{16}$ (e.g., $N=20$). Enabling rejection sampling by default for non-power-of-two lexicons forces $\Delta p = 0.00$ with negligible rejection rate $p_{\text{reject}} = (65{,}536 \bmod N) / 65{,}536 < 0.031\%$ ($\forall N \le 256$). Note that rejection sampling introduces a minor keystream-dependent execution branch; adopting our Proposition~1 optimal profile ($N=256$) avoids rejection sampling altogether, achieving $\Delta p = 0.00$ with strictly branchless keystream extraction.
+Define per-symbol max-min bias $\Delta p = p_{\max} - p_{\min}$. Naive reduction $K^{(s)} \bmod N$ on 16-bit draws incurs $\Delta p = 1 / 65{,}536 \approx 1.526 \times 10^{-5}$ whenever $N \nmid 2^{16}$ (for $N=20$, $\max_r |p_r - 1/N| = 1.221 \times 10^{-5}$ and $\text{TVD} = 4.883 \times 10^{-5}$, reaching $\text{TVD} \approx 9.7 \times 10^{-4}$ near $N=251$). Exact rejection sampling forces $\Delta p = \text{TVD} = 0$ with rejection probability $p_{\text{reject}} = (65{,}536 \bmod N) / 65{,}536$. Across all $N \in [2, 256]$, the exact maximum is $p_{\text{reject}} = 225 / 65{,}536 = 0.3433\%$ at $N = 241$ (for $N=20$, $16 / 65{,}536 = 0.0244\%$), bounded analytically by $(N - 1) / 65{,}536 \le 255 / 65{,}536 \approx 0.3891\%$. Adopting $N = 256$ eliminates rejection sampling and its keystream-dependent loop branch entirely.
 
 \subsection{Constant-Time Verification and CPython Microarchitectural Limits}
-Early-exit equality checks on MAC tags enable remote byte-by-byte forgery via timing side channels. Our pure-Python \texttt{constant\_time\_compare} accumulates bitwise XOR differences across all 16 tag bytes without short-circuit returns. In production Python deployments where standard-library C helpers are acceptable, \texttt{hmac.compare\_digest} should be preferred over interpreted loops because CPython introduces secondary microarchitectural jitter from boxed integer allocation, dynamic heap objects, and garbage collection \cite{aamir2021chacha20}. Environments with local co-resident timing adversaries require compiled C or Rust implementations.
+Early-exit equality checks on MAC tags enable timing-oracle forgery. To keep the artifact 100\% pure-Python bitwise code without calling compiled C helpers, \texttt{constant\_time\_compare} accumulates XOR differences across all 16 tag bytes without short-circuiting. In production Python deployments, standard-library \texttt{hmac.compare\_digest} (still zero external dependencies) should be used directly. Because CPython introduces heap-allocated boxed integers, garbage-collection jitter, and variable-time arbitrary-precision arithmetic inside Poly1305 modular reduction ($\text{mod } 2^{130}-5$), local co-resident timing adversaries require compiled constant-time C or Rust code.
 
 \subsection{Length Fingerprinting and Authenticated Bucket Padding}
-Because unpadded lexical encryption preserves a 1:1 token count ($m = |\text{Pkt}| - 28$ at $N=256$), packet length leaks plaintext word count. To mitigate volumetric traffic analysis, \texttt{app.py} implements authenticated randomized bucket padding (\texttt{pad\_bucket}): prior to encryption, a 2-token base-$N$ length header and CSPRNG-sampled cover tokens pad the plaintext to a fixed bucket size (e.g., $\mathcal{B} \in \{64, 128, 256\}$). Unit Test~5 confirms that 2-word and 8-word messages pad to identical 92-token frames under $\mathcal{B}=64$ while remaining fully authenticated by Poly1305.
+Unpadded lexical frames preserve a 1:1 token count ($m = |\text{Pkt}| - 28$ at $N=256$), leaking message word count. To mitigate volumetric analysis, \texttt{LexicalAEAD} implements domain-separated bucket padding (\texttt{pad\_bucket} $= \mathcal{B} \ge 2$) directly in $\mathbb{Z}_N$ before applying \eqref{eq:enc}:
+{\footnotesize\begin{equation*}
+x = \big(m \bmod N,\, \lfloor m / N \rfloor,\, \psi(p_0),\dots,\psi(p_{m-1}),\, 0^{\mathcal{B}-2-m}\big) \in \mathbb{Z}_N^{\mathcal{B}}
+\end{equation*}}
+Useful capacity is $\min(\mathcal{B} - 2, N^2 - 1)$ (62 tokens for $\mathcal{B}=64$; at most 399 tokens for $N=20$). Inputs exceeding capacity raise \texttt{ValueError}; on decryption, domain prefix \texttt{PAD=}$\mathcal{B}$ in $\text{AAD}_{\text{eff}}$ rejects padded-vs-unpadded confusion, and the recovered header is checked against $m \le \min(\mathcal{B}-2, N^2-1)$ before mapping indices through $\psi^{-1}$. Because all $\mathcal{B}$ positions are masked by an additive ChaCha20 one-time pad over $\mathbb{Z}_N$, deterministic zero padding achieves identical IND-CPA confidentiality to CSPRNG padding (optional via \texttt{pad\_random=True}) without consuming extra OS entropy. Unit Test~5 confirms that 2-word and 8-word messages pad to identical 92-token frames under $\mathcal{B}=64$; individual byte lengths still vary slightly due to variable cover-word lengths ($3$--$8$ chars), but their distribution is independent of $m$.
 
-\subsection{Threat Model Boundaries: Stateless DPI vs. Linguistic and Flow Classifiers}
-Clear adversarial boundaries are essential for honest evaluation:
+\subsection{Threat Model Boundaries: Narrow Stateless Niche}
 \begin{enumerate}
-    \item \textbf{In-Scope (Stateless Perimeter DPI and Watchlist Filters):} Middleboxes enforcing byte-entropy thresholds ($H_b \ge 6.8$), ASCII printability limits ($\rho_{\text{print}} < 85\%$), binary tunnel headers, and operational keyword signatures. Against this threat model, our decoupled $\mathbb{Z}_{256}$ Lexical AEAD achieves 100\% evasion ($H_b = 3.8660$, $\rho_{\text{print}} = 100\%$, zero watchlist hits) within single-MTU frames.
-    \item \textbf{Out-of-Scope (Linguistic $n$-Gram, Zipf, and Deep Flow Classifiers):} Because output cover words follow a uniform distribution over $\mathcal{V}_{\text{cover}}$, sequences violate Zipf's Law and natural grammatical transitions ($P(w_i \mid w_{i-1}) \approx 1/256$). Specialized statistical $n$-gram anomaly detectors or neural language classifiers \cite{adeeb2025steggpt, wang2025multiclassification} can distinguish uniform word lists from natural prose, and timing/inter-arrival classifiers \cite{sun2022deep, alazzam2026advanced} operate independently of payload content. Defeating linguistic steganalysis requires grammar-constrained encoding, discussed next.
+    \item \textbf{In-Scope:} Stateless middleboxes combining entropy thresholds ($H_b \ge 6.8$), ASCII printability limits ($\rho_{\text{print}} < 85\%$), operational keyword watchlists (F3), and dictionary-token checks (F4) without unigram frequency modeling. Without F4, standard Base64/Base32/Hex are strictly more compact.
+    \item \textbf{Out-of-Scope:} Statistical unigram/Zipf detectors (Sec.~\ref{sec:redteam}), $n$-gram anomaly detectors, neural language steganalysis \cite{adeeb2025steggpt, wang2025multiclassification}, and timing or flow-level ML classifiers \cite{sun2022deep, alazzam2026advanced}.
 \end{enumerate}
 
 \section{Future Research Directions}
 \label{sec:future}
 
-Three concrete engineering extensions follow directly from our threat-model boundaries:
+\textbf{Syntax-Constrained Cover Encoders via CFGs:} Mapping uniform $\mathbb{Z}_{256}$ residues into slot-constrained Context-Free Grammars or distribution-matched Huffman/FTE tables \cite{dyer2013protocol} would counter Zipf LLR and $n$-gram detectors without LLM inference overhead.
 
-\textbf{Syntax-Constrained Cover Encoders via CFGs:} Mapping uniform $\mathbb{Z}_{256}$ residues into slot-constrained Context-Free Grammars or Part-of-Speech templates (where each syntactic slot draws from a $2^b$-sized word class) would preserve zero-bias security while matching natural syntactic structure and resisting $n$-gram detectors without LLM inference overhead.
+\textbf{Live Network Appliance and ML Classifier Benchmarks:} Deploying over real multi-hop UDP/HTTP channels against live Suricata/Zeek sensors and trained flow classifiers will extend evaluation beyond single-host loopback heuristics.
 
-\textbf{Live Network Appliance and ML Classifier Benchmarks:} Deploying the protocol over real UDP/HTTP covert transports and measuring detection rates against live Suricata/Zeek rulesets and trained flow-level classifiers will extend our stateless heuristic evaluation to full-stack network telemetry.
-
-\textbf{Embedded C and MicroPython Ports:} Porting the $N=256$ Lexical AEAD core to constant-time C and MicroPython on constrained microcontrollers (ESP32, RP2040) will enable profiling of power draw, RAM usage, and side-channel emissions on low-bandwidth LoRa and VHF/UHF links.
+\textbf{Embedded C and MicroPython Ports:} Porting the constant-time $N=256$ core (or indexed RFC~8439 + Base-256 variant) to C and MicroPython on constrained microcontrollers (ESP32, RP2040) enables profiling of power, RAM, and timing leakage over low-bandwidth links.
 
 \section{Conclusion}
 \label{sec:conclusion}
 
-This paper presented the design, formal framing analysis, pure-Python implementation, and empirical evaluation of a dependency-free Lexical AEAD engine built on RFC 8439 ChaCha20-Poly1305. By decoupling operational commands from a 256-word benign cover lexicon, enforcing canonical base-$N$ range validation, generating CSPRNG nonces, supporting AAD and authenticated randomized bucket padding, and proving the Base-$N$ Divisibility Proposition, the architecture resolves classical codebook vulnerabilities while eliminating both non-canonical malleability and MSB-token distinguishers present in non-power-of-two designs ($N=20$). The implementation passes 100\% of bytes in official RFC 8439 Sections 2.3.2, 2.5.2, and 2.8.2 test vectors, satisfies SAC targets ($49.91\%$ key and $49.97\%$ nonce diffusion), eliminates frequency bias under 85\%-skewed inputs ($H = 4.3202$, $\chi^2 = 11.8$, $p = 0.895$), and sustains $444.9$~k authenticated tokens/s in pure Python. Across 10,000 simulated stateless DPI packets spanning short and extended payloads, the decoupled $\mathbb{Z}_{256}$ scheme achieves 100\% evasion across byte-entropy, printability, and keyword-watchlist rules while cutting wire size by 82.0\% and accelerating throughput by $4.7\times$ over standard RFC 8439 + Base-256 encoding, with 100.0\% rejection across 1,000 four-vector tampering trials.
+This paper presented, formalized, implemented, and evaluated a zero-dependency pure-Python Lexical AEAD engine built on RFC~8439 ChaCha20-Poly1305 over $(\mathbb{Z}_N, +)$. Decoupling operational commands from a 256-word benign cover lexicon, enforcing strict canonical base-$N$ and wire-string validation, binding $(N, \mathcal{B})$ in AAD, and formalizing the Base-$N$ Divisibility Proposition resolve classical codebook vulnerabilities while eliminating both non-canonical malleability and MSB-token distinguishers present in $N=20$. The artifact matches RFC~8439 Sections~2.3.2, 2.5.2, and~2.8.2 bit-for-bit, passes block avalanche, full $96 \times 512$ SAC matrix, multi-seed KS uniformity ($p \ge 0.254$), and 55-Mbit NIST SP~800-22 Rev.~1a core tests, and rejects 1,000/1,000 seven-class tampering trials. Across 22,000 simulated DPI packets, $\mathbb{Z}_{256}$ Lexical AEAD achieves 100\% evasion under F1--F4, cutting wire size by $82.0\%$ at 60 words ($587.5$~B vs.\ $3{,}256.2$~B) and $53.5\%$ at 6 words ($226.4$~B vs.\ $486.4$~B) compared to raw UTF-8 Base-256 encoding, while fair comparison shows that unmodified RFC~8439 over 1-byte indices matches our footprint and runs $1.42\times$ faster at $m=2{,}000$ ($593.5$~k vs.\ $418.3$~k tok/s), whereas Base64/Base32/Hex are smaller whenever dictionary rule F4 is absent.
 
 \bibliographystyle{IEEEtran}
 \bibliography{referencias}

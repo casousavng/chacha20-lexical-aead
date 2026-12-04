@@ -10,11 +10,107 @@
 
 @inproceedings{bernstein2008chacha,
   author    = {Daniel J. Bernstein},
-  title     = {{ChaCha, a variant of Salsa20}},
-  booktitle = {Workshop Record of SASC: The State of the Art of Stream Ciphers},
-  volume    = {8},
-  pages     = {3--5},
-  year      = {2008}
+  title     = {{ChaCha, a Variant of Salsa20}},
+  booktitle = {Workshop Record of SASC 2008: The State of the Art of Stream Ciphers},
+  month     = jan,
+  year      = {2008},
+  note      = {8 pp.}
+}
+
+@inproceedings{webster1985design,
+  author    = {A. F. Webster and Stafford E. Tavares},
+  title     = {{On the Design of S-Boxes}},
+  booktitle = {Advances in Cryptology: CRYPTO '85},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {218},
+  pages     = {523--534},
+  publisher = {Springer},
+  year      = {1985},
+  doi       = {10.1007/3-540-39799-X_41}
+}
+
+@misc{juola1996pgpwordlist,
+  author = {Patrick Juola and Philip Zimmermann},
+  title  = {{PGP Word List (Whole-Word Biometric Encoding for PGPfone)}},
+  year   = {1996},
+  note   = {{Phonetic two-list 256-word byte encoding}}
+}
+
+@inproceedings{bellare2000authenticated,
+  author    = {Mihir Bellare and Chanathip Namprempre},
+  title     = {{Authenticated Encryption: Relations Among Notions and Analysis of the Generic Composition Paradigm}},
+  booktitle = {Advances in Cryptology: ASIACRYPT 2000},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {1976},
+  pages     = {531--545},
+  publisher = {Springer},
+  year      = {2000},
+  doi       = {10.1007/3-540-44448-3_41}
+}
+
+@inproceedings{bernstein2005poly1305,
+  author    = {Daniel J. Bernstein},
+  title     = {{The Poly1305-AES Message-Authentication Code}},
+  booktitle = {Fast Software Encryption (FSE 2005)},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {3557},
+  pages     = {32--49},
+  publisher = {Springer},
+  year      = {2005},
+  doi       = {10.1007/11502760_3}
+}
+
+@techreport{dworkin2007gcm,
+  author      = {Morris J. Dworkin},
+  title       = {{Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC}},
+  institution = {National Institute of Standards and Technology (NIST)},
+  type        = {Special Publication},
+  number      = {800-38D},
+  year        = {2007},
+  doi         = {10.6028/NIST.SP.800-38D}
+}
+
+@techreport{bassham2010nist80022,
+  author      = {Bassham, III, Lawrence E. and Andrew L. Rukhin and Juan Soto and James R. Nechvatal and Miles E. Smid and Elaine B. Barker and Stefan D. Leigh and Mark Levenson and Mark G. Vangel and David L. Banks and N. Alan Heckert and Dray, Jr., James F. and San C. Vo},
+  title       = {{A Statistical Test Suite for Random and Pseudorandom Number Generators for Cryptographic Applications}},
+  institution = {National Institute of Standards and Technology (NIST)},
+  type        = {Special Publication},
+  number      = {800-22 Rev. 1a},
+  month       = apr,
+  year        = {2010},
+  doi         = {10.6028/NIST.SP.800-22r1a}
+}
+
+@inproceedings{dyer2013protocol,
+  author    = {Kevin P. Dyer and Scott E. Coull and Thomas Ristenpart and Thomas Shrimpton},
+  title     = {{Protocol Misidentification Made Easy with Format-Transforming Encryption}},
+  booktitle = {Proceedings of the 2013 ACM SIGSAC Conference on Computer and Communications Security (CCS '13)},
+  pages     = {61--72},
+  year      = {2013},
+  doi       = {10.1145/2508859.2516657}
+}
+
+@misc{palatinus2013bip39,
+  author = {Marek Palatinus and Pavol Rusnak and Aaron Voisine and Sean Bowe},
+  title  = {{BIP-0039: Mnemonic Code for Generating Deterministic Keys}},
+  year   = {2013},
+  note   = {{Bitcoin Improvement Proposal 39}}
+}
+
+@misc{procter2014security,
+  author       = {Gordon Procter},
+  title        = {{A Security Analysis of the Composition of ChaCha20 and Poly1305}},
+  howpublished = {IACR Cryptology ePrint Archive, Paper 2014/613},
+  year         = {2014}
+}
+
+@inproceedings{degabriele2021security,
+  author    = {Jean Paul Degabriele and J{\'e}r{\^o}me Govinden and Felix G{\"u}nther and Kenneth G. Paterson},
+  title     = {{The Security of ChaCha20-Poly1305 in the Multi-User Setting}},
+  booktitle = {Proceedings of the 2021 ACM SIGSAC Conference on Computer and Communications Security (CCS '21)},
+  pages     = {1981--2003},
+  year      = {2021},
+  doi       = {10.1145/3460120.3484814}
 }
 
 @article{shannon1949communication,
@@ -41,7 +137,7 @@
 
 @article{kebande2023extendedchacha,
   author    = {Victor R. Kebande},
-  title     = {{Extended-Chacha20 Stream Cipher With Enhanced Quarter Round Function}},
+  title     = {{Extended-ChaCha20 Stream Cipher with Enhanced Quarter Round Function}},
   journal   = {IEEE Access},
   volume    = {11},
   pages     = {114220--114237},
@@ -60,23 +156,13 @@
 
 @article{lv2026automated,
   author    = {Guangqiu Lv and Yi Zhang},
-  title     = {{Automated differential--linear cryptanalysis of SIMON-like ciphers via truncated differential}},
+  title     = {{Automated Differential-Linear Cryptanalysis of SIMON-Like Ciphers via Truncated Differential}},
   journal   = {Designs, Codes and Cryptography},
   volume    = {94},
   number    = {9},
   pages     = {196},
   year      = {2026},
   doi       = {10.1007/s10623-026-01931-w}
-}
-
-@inproceedings{prabu2023implementation,
-  author    = {M. Vivek Prabu and R. Karthika},
-  title     = {{Implementation of cryptographic algorithm for secured communication in tamil language using python program}},
-  booktitle = {AIP Conference Proceedings},
-  volume    = {2718},
-  pages     = {050002},
-  year      = {2023},
-  doi       = {10.1063/5.0137777}
 }
 
 @article{anyam2025empirical,
@@ -93,7 +179,9 @@
 @incollection{mukherjee2021cryptanalysis,
   author    = {Chandra Sekhar Mukherjee and Dibyendu Roy and Subhamoy Maitra},
   title     = {{Cryptanalysis on ZUC 1.4}},
-  booktitle = {SpringerBriefs on Cyber Security Systems and Networks},
+  booktitle = {Design and Cryptanalysis of ZUC: A Stream Cipher in Mobile Telephony},
+  series    = {SpringerBriefs on Cyber Security Systems and Networks},
+  publisher = {Springer},
   pages     = {63--87},
   year      = {2021},
   doi       = {10.1007/978-981-33-4882-0_4}
@@ -143,7 +231,9 @@
 @incollection{mukherjee2021design,
   author    = {Chandra Sekhar Mukherjee and Dibyendu Roy and Subhamoy Maitra},
   title     = {{Design Specification of ZUC Stream Cipher}},
-  booktitle = {SpringerBriefs on Cyber Security Systems and Networks},
+  booktitle = {Design and Cryptanalysis of ZUC: A Stream Cipher in Mobile Telephony},
+  series    = {SpringerBriefs on Cyber Security Systems and Networks},
+  publisher = {Springer},
   pages     = {43--62},
   year      = {2021},
   doi       = {10.1007/978-981-33-4882-0_3}
@@ -170,15 +260,6 @@
   doi       = {10.1002/cta.4264}
 }
 
-@inproceedings{yaseen2021splicing,
-  author    = {Basim S. Yaseen},
-  title     = {{Splicing DNA Model for Unknown Stream Cipher Cryptanalysis}},
-  booktitle = {2021 2nd Information Technology To Enhance e-learning and Other Application (IT-ELA)},
-  pages     = {46--51},
-  year      = {2021},
-  doi       = {10.1109/it-ela52201.2021.9773767}
-}
-
 @inproceedings{jiang2021a,
   author    = {Ping Jiang and Shuo Zhang and Qingyun Liu and Chao Zheng},
   title     = {{A P4-Based Packet Scheduling Approach for Clustered Deep Packet Inspection Appliances}},
@@ -188,20 +269,24 @@
   doi       = {10.1109/icccn52240.2021.9522193}
 }
 
-@incollection{coutinho2021improved,
+@inproceedings{coutinho2021improved,
   author    = {Murilo Coutinho and Tertuliano C. Souza Neto},
   title     = {{Improved Linear Approximations to ARX Ciphers and Attacks Against ChaCha}},
-  booktitle = {Lecture Notes in Computer Science},
+  booktitle = {Advances in Cryptology: EUROCRYPT 2021},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {12696},
   pages     = {711--740},
+  publisher = {Springer},
   year      = {2021},
   doi       = {10.1007/978-3-030-77870-5_25}
 }
 
 @article{wang2024differentiallinear,
   author    = {Shichang Wang and Meicheng Liu and Shiqi Hou and Dongdai Lin},
-  title     = {{Differential-Linear Cryptanalysis of GIFT family and GIFT-based Ciphers}},
+  title     = {{Differential-Linear Cryptanalysis of GIFT Family and GIFT-Based Ciphers}},
   journal   = {IACR Communications in Cryptology},
-  pages     = {cc1--1--40},
+  volume    = {1},
+  number    = {1},
   year      = {2024},
   doi       = {10.62056/a6n5txol7}
 }
@@ -224,11 +309,14 @@
   doi       = {10.1109/hpca51647.2021.00036}
 }
 
-@incollection{dey2022revamped,
+@inproceedings{dey2022revamped,
   author    = {Sabyasachi Dey and Hirendra Kumar Garai and Santanu Sarkar and Nitin Kumar Sharma},
   title     = {{Revamped Differential-Linear Cryptanalysis on Reduced Round ChaCha}},
-  booktitle = {Lecture Notes in Computer Science},
+  booktitle = {Advances in Cryptology: EUROCRYPT 2022},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {13277},
   pages     = {86--114},
+  publisher = {Springer},
   year      = {2022},
   doi       = {10.1007/978-3-031-07082-2_4}
 }
@@ -273,17 +361,6 @@
   pages     = {519--527},
   year      = {2022},
   doi       = {10.5220/0010899300003120}
-}
-
-@article{topanto2022security,
-  author    = {David Topanto and Alamsyah Alamsyah},
-  title     = {{Security Improvement Of Aes Algorithm Using S-Box Modification Based On Strict Avalanche Criterion On Image Encryption}},
-  journal   = {Journal of Soft Computing Exploration},
-  volume    = {3},
-  number    = {1},
-  pages     = {55--61},
-  year      = {2022},
-  doi       = {10.52465/joscex.v3i1.70}
 }
 
 @article{chang2023reversible,
@@ -347,10 +424,11 @@
 
 @article{majeed2022new,
   author    = {Mohammed Abdul Majeed and Rossilawati Sulaiman and Zarina Shukur},
-  title     = {{New Text Steganography Technique based on Multilayer Encoding with Format-Preserving Encryption and Huffman Coding}},
+  title     = {{New Text Steganography Technique Based on Multilayer Encoding with Format-Preserving Encryption and Huffman Coding}},
   journal   = {International Journal of Advanced Computer Science and Applications},
   volume    = {13},
   number    = {12},
+  pages     = {163--172},
   year      = {2022},
   doi       = {10.14569/ijacsa.2022.0131222}
 }
@@ -377,7 +455,7 @@
 
 @article{alazzam2026advanced,
   author    = {Hadeel Alazzam and Orieb Abualganam and Wesam Almobaideen},
-  title     = {{Advanced website fingerprinting for detecting VPN-based censorship evasion: a transformer-based approach}},
+  title     = {{Advanced Website Fingerprinting for Detecting VPN-Based Censorship Evasion: A Transformer-Based Approach}},
   journal   = {Scientific Reports},
   volume    = {16},
   number    = {1},

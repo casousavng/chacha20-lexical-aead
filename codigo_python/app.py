@@ -4,6 +4,7 @@
 # ARQUITETURA: LÉXICO DE COBERTURA DESACOPLADO (N=256 ÓTIMO OU N ARBITRÁRIO)
 #              + REJECTION SAMPLING + CANONICAL BOUNDS + RANDOMIZED PADDING
 # ==============================================================================
+import base64
 import math
 import os
 from poly1305 import (
@@ -72,7 +73,8 @@ assert set(VOCABULARIO).isdisjoint(set(VOCABULARIO_COBERTURA_256)), "Léxico de 
 # ==============================================================================
 
 def rotl32(v: int, c: int) -> int:
-    """Rotação circular à esquerda de 32 bits."""
+    """Rotação circular à esquerda de 32 bits (mascara defensiva na entrada)."""
+    v &= 0xFFFFFFFF
     return ((v << c) & 0xFFFFFFFF) | (v >> (32 - c))
 
 
@@ -257,7 +259,8 @@ def derivar_deslocamentos_chacha20(
     desperdício de keystream e executando em tempo estritamente determinístico (Δp = 0.00).
 
     Para módulos arbitrários (ex.: N=20), amostra inteiros de 16 bits com rejection sampling
-    ativo por omissão (descarta K_i >= 65536 - (65536 % modulo), p_reject < 0.031%).
+    ativo por omissão (descarta K^(s) >= 65536 - (65536 % modulo); para N <= 256 o máximo
+    exato é p_reject = 225/65536 = 0.3433% em N=241, cota geral (N-1)/65536 <= 0.3891%).
     """
     if modulo < 2 or modulo > 65536:
         raise ValueError("Módulo do léxico deve estar no intervalo [2, 65536].")
@@ -341,9 +344,14 @@ class LexicalAEAD:
             raise ValueError("Vocabulário de cobertura deve conter pelo menos 2 termos.")
         if len(set(self.vocab_cobertura)) != self.n:
             raise ValueError("Vocabulário de cobertura contém termos duplicados.")
+        for w in self.vocab_cobertura:
+            if not w or not w.isascii() or w != w.lower() or any(ch.isspace() for ch in w):
+                raise ValueError(f"Termo de cobertura inválido (deve ser ASCII minúsculo sem espaços): {w!r}")
 
         self.cob_para_id = {w: i for i, w in enumerate(self.vocab_cobertura)}
         self.id_para_cob = {i: w for i, w in enumerate(self.vocab_cobertura)}
+        self.cover_to_id = self.cob_para_id
+        self.id_to_cover = self.id_para_cob
 
         if vocabulario_operacional is None:
             self.vocab_op = self.vocab_cobertura
@@ -370,21 +378,40 @@ class LexicalAEAD:
             val //= self.n
         return tokens
 
-    def _tokens_para_bytes_canonico(self, tokens: list[str], num_bytes: int, expected_tokens: int, rotulo: str) -> list[int]:
-        if len(tokens) != expected_tokens:
-            raise ValueError(f"{rotulo} deve conter exatamente {expected_tokens} tokens.")
+    def _tokens_to_bytes_canonical(
+        self, tokens: list[str], nbytes: int, exp: int, lbl: str
+    ) -> list[int]:
+        """Strict canonical base-N decoding (no case/whitespace folding; rejects >= 2^(8*nbytes))."""
+        if len(tokens) != exp:
+            raise ValueError(f"{lbl}: expected {exp} tokens.")
         val = 0
-        for t in reversed(tokens):
-            tok = t.strip().lower()
-            if tok not in self.cob_para_id:
-                raise ValueError(f"Token desconhecido '{tok}' em {rotulo}.")
-            val = val * self.n + self.cob_para_id[tok]
-        max_val = 1 << (8 * num_bytes)
-        if val >= max_val:
-            raise ValueError(
-                f"Falha de Autenticação / Forma Não-Canónica: {rotulo} excede limite estrito de {8 * num_bytes} bits!"
-            )
-        return [(val >> (8 * i)) & 0xFF for i in range(num_bytes)]
+        for tok in reversed(tokens):
+            if tok not in self.cover_to_id:
+                raise ValueError(f"Non-canonical or unknown token in {lbl}.")
+            val = val * self.n + self.cover_to_id[tok]
+        if val >= (1 << (8 * nbytes)):
+            raise ValueError(f"Non-canonical overflow in {lbl}.")
+        return [(val >> (8 * i)) & 0xFF for i in range(nbytes)]
+
+    _tokens_para_bytes_canonico = _tokens_to_bytes_canonical
+
+    def parse_wire_frame(self, wire: str) -> list[str]:
+        """Strict canonical wire-string splitter rejecting extra whitespace, tabs, or uppercase."""
+        if not isinstance(wire, str) or not wire or not wire.isascii():
+            raise ValueError("Invalid wire frame encoding.")
+        tokens = wire.split(" ")
+        if wire != " ".join(tokens) or any(tok not in self.cover_to_id for tok in tokens):
+            raise ValueError("Non-canonical whitespace or unknown token in wire frame.")
+        return tokens
+
+    def _effective_aad(
+        self, dados_associados: bytes | list[int] | str, pad_bucket: int | None, bind_domain: bool
+    ) -> list[int]:
+        raw_aad = normalizar_dados_associados(dados_associados)
+        if not bind_domain:
+            return raw_aad
+        prefix = f"LEXAEAD|N={self.n}|PAD={pad_bucket or 0}|".encode("ascii")
+        return list(prefix) + raw_aad
 
     def nonce_para_tokens(self, nonce_12bytes: list[int]) -> list[str]:
         if len(nonce_12bytes) != 12:
@@ -419,12 +446,16 @@ class LexicalAEAD:
         dados_associados: bytes | list[int] | str = b"",
         rejection_sampling: bool = True,
         pad_bucket: int | None = None,
+        pad_random: bool = False,
+        bind_domain: bool = True,
     ) -> list[str]:
         """
-        Cifra mensagem operacional sobre Z_N emitindo 100% termos do léxico de cobertura.
+        Cifra mensagem operacional sobre (Z_N, +) emitindo 100% termos do léxico de cobertura.
         Se nonce_12bytes=None, gera automaticamente nonce de 96 bits via os.urandom(12).
         Se pad_bucket for fornecido (ex.: 64, 128), adiciona cabeçalho cifrado de comprimento
-        (2 tokens base-N) e padding CSPRNG até preencher exatamente pad_bucket tokens.
+        (2 dígitos em Z_N, capacidade útil min(B-2, N^2-1)) e padding em Z_N (zeros por omissão,
+        indistinguíveis sob OTP aditivo; opcionalmente CSPRNG via pad_random=True).
+        Quando bind_domain=True (omissão), vincula N e pad_bucket ao prefixo autenticado de AAD.
         """
         palavras = mensagem.strip().lower().split()
         chave_bytes = normalizar_chave_256bits(chave_64_hex)
@@ -438,7 +469,7 @@ class LexicalAEAD:
                 raise ValueError(f"Termo operacional '{palavra}' não existe no dicionário!")
             indices_plain.append(self.op_para_id[palavra])
 
-        # Padding aleatório em buckets fixos (com cabeçalho cifrado de 2 tokens base-N)
+        # Bucket padding autenticado sobre Z_N (cabeçalho de 2 dígitos base-N little-endian)
         if pad_bucket is not None:
             capacidade_max = min(pad_bucket - 2, self.n * self.n - 1)
             if pad_bucket < 2 or len(indices_plain) > capacidade_max:
@@ -448,7 +479,7 @@ class LexicalAEAD:
             m_len = len(indices_plain)
             hdr = [m_len % self.n, m_len // self.n]
             pad_qtd = pad_bucket - 2 - m_len
-            padding = [self._random_cover_index() for _ in range(pad_qtd)]
+            padding = [self._random_cover_index() for _ in range(pad_qtd)] if pad_random else [0] * pad_qtd
             indices_plain = hdr + indices_plain + padding
 
         deslocamentos = derivar_deslocamentos_chacha20(
@@ -461,10 +492,10 @@ class LexicalAEAD:
 
         preambulo_nonce = self.nonce_para_tokens(nonce)
 
-        # Autenticação Poly1305 AEAD (RFC 8439 Sec. 2.8) sobre AAD e corpo cifrado
+        # Autenticação Poly1305 AEAD (RFC 8439 Sec. 2.8) sobre AAD (com domínio) e corpo cifrado
         key_poly = derivar_chave_poly1305(chave_bytes, nonce)
-        corpo_bytes = list(" ".join(tokens_cifrados).encode("utf-8"))
-        aad_bytes = normalizar_dados_associados(dados_associados)
+        corpo_bytes = list(" ".join(tokens_cifrados).encode("ascii"))
+        aad_bytes = self._effective_aad(dados_associados, pad_bucket, bind_domain)
         mac_data = construir_mac_data_rfc8439(aad_bytes, corpo_bytes)
         tag_bytes = poly1305_mac(mac_data, key_poly)
         sufixo_tag = self.tag_para_tokens(tag_bytes)
@@ -473,23 +504,32 @@ class LexicalAEAD:
 
     def decifrar(
         self,
-        pacote_tokens: list[str],
+        pacote_tokens: list[str] | str,
         chave_64_hex: str,
         dados_associados: bytes | list[int] | str = b"",
         rejection_sampling: bool = True,
         pad_bucket: int | None = None,
+        bind_domain: bool = True,
     ) -> str:
         """
-        Valida forma canónica de Nonce e Tag, verifica integridade Poly1305 em tempo constante
-        e decifra a carga para o vocabulário operacional. Lança sempre ValueError em adulteração.
+        Valida forma canónica estrita (sem normalização de maiúsculas/espaços) de Nonce,
+        Ciphertext e Tag, verifica integridade Poly1305 em tempo constante e decifra.
+        Lança sempre ValueError em qualquer adulteração.
         """
+        if isinstance(pacote_tokens, str):
+            pacote_tokens = self.parse_wire_frame(pacote_tokens)
+
         min_tokens = self.len_nonce_tokens + self.len_tag_tokens
         if len(pacote_tokens) < min_tokens:
             raise ValueError("Pacote inválido: tamanho menor que preâmbulo + tag.")
 
         tokens_nonce = pacote_tokens[:self.len_nonce_tokens]
-        tokens_cifrados = [t.strip().lower() for t in pacote_tokens[self.len_nonce_tokens:-self.len_tag_tokens]]
+        tokens_cifrados = list(pacote_tokens[self.len_nonce_tokens:-self.len_tag_tokens])
         tokens_tag = pacote_tokens[-self.len_tag_tokens:]
+
+        for tok in tokens_cifrados:
+            if tok not in self.cover_to_id:
+                raise ValueError("Non-canonical or unknown token in ciphertext.")
 
         chave_bytes = normalizar_chave_256bits(chave_64_hex)
         nonce_bytes = self.tokens_para_nonce(tokens_nonce)
@@ -497,31 +537,30 @@ class LexicalAEAD:
 
         # 1. Verificação Estrita de Integridade Poly1305 antes de qualquer decifração
         key_poly = derivar_chave_poly1305(chave_bytes, nonce_bytes)
-        corpo_bytes = list(" ".join(tokens_cifrados).encode("utf-8"))
-        aad_bytes = normalizar_dados_associados(dados_associados)
+        corpo_bytes = list(" ".join(tokens_cifrados).encode("ascii"))
+        aad_bytes = self._effective_aad(dados_associados, pad_bucket, bind_domain)
         mac_data = construir_mac_data_rfc8439(aad_bytes, corpo_bytes)
         tag_calculada = poly1305_mac(mac_data, key_poly)
 
         if not constant_time_compare(tag_calculada, tag_esperada):
             raise ValueError("Falha de Autenticação Poly1305: Pacote ou AAD adulterado em trânsito!")
 
-        # 2. Decifração modular Z_N
+        # 2. Decifração modular em (Z_N, +)
         deslocamentos = derivar_deslocamentos_chacha20(
             chave_bytes, nonce_bytes, len(tokens_cifrados), self.n, rejection_sampling=rejection_sampling
         )
-        indices_rec = []
-        for i, token in enumerate(tokens_cifrados):
-            if token not in self.cob_para_id:
-                raise ValueError(f"Termo cifrado '{token}' desconhecido no léxico de cobertura!")
-            idx_cif = self.cob_para_id[token]
-            indices_rec.append((idx_cif - deslocamentos[i]) % self.n)
+        indices_rec = [
+            (self.cover_to_id[token] - deslocamentos[i]) % self.n
+            for i, token in enumerate(tokens_cifrados)
+        ]
 
         # 3. Remoção de bucket padding autenticado (se ativo)
         if pad_bucket is not None:
             if len(indices_rec) != pad_bucket or pad_bucket < 2:
                 raise ValueError("Tamanho do pacote não corresponde ao bucket de padding esperado.")
             m_len = indices_rec[0] + indices_rec[1] * self.n
-            if m_len > pad_bucket - 2:
+            capacidade_max = min(pad_bucket - 2, self.n * self.n - 1)
+            if m_len > capacidade_max:
                 raise ValueError("Cabeçalho de comprimento de padding inválido.")
             indices_rec = indices_rec[2:2 + m_len]
 
@@ -549,34 +588,62 @@ LEN_TAG_TOKENS = MOTOR_TATICO_20.len_tag_tokens      # 30 (N=20)
 # BASELINE COMPARATIVO: RFC 8439 BINÁRIO PADRÃO + CODIFICAÇÃO LEXICAL BASE-256
 # ==============================================================================
 
+def _rfc8439_seal_bytes(
+    plain_bytes: list[int],
+    chave_bytes: list[int],
+    nonce: list[int],
+    aad_bytes: list[int],
+) -> list[int]:
+    """Unmodified RFC 8439 ChaCha20-Poly1305 seal returning Nonce(12B) || CT || Tag(16B)."""
+    keystream: list[int] = []
+    c = 1
+    while len(keystream) < len(plain_bytes):
+        keystream.extend(chacha20_block(chave_bytes, c, nonce))
+        c += 1
+    ct_bytes = [p ^ k for p, k in zip(plain_bytes, keystream[:len(plain_bytes)])]
+    otk = derivar_chave_poly1305(chave_bytes, nonce)
+    mac_data = construir_mac_data_rfc8439(aad_bytes, ct_bytes)
+    tag_bytes = poly1305_mac(mac_data, otk)
+    return nonce + ct_bytes + tag_bytes
+
+
+def _rfc8439_open_bytes(
+    envelope: list[int],
+    chave_bytes: list[int],
+    aad_bytes: list[int],
+) -> list[int]:
+    """Unmodified RFC 8439 ChaCha20-Poly1305 open over Nonce(12B) || CT || Tag(16B)."""
+    if len(envelope) < 28:
+        raise ValueError("Invalid RFC 8439 envelope (< 28 bytes).")
+    nonce = envelope[:12]
+    ct_bytes = envelope[12:-16]
+    tag_esp = envelope[-16:]
+    otk = derivar_chave_poly1305(chave_bytes, nonce)
+    mac_data = construir_mac_data_rfc8439(aad_bytes, ct_bytes)
+    tag_calc = poly1305_mac(mac_data, otk)
+    if not constant_time_compare(tag_calc, tag_esp):
+        raise ValueError("Poly1305 authentication failure in RFC 8439 baseline.")
+    keystream: list[int] = []
+    c = 1
+    while len(keystream) < len(ct_bytes):
+        keystream.extend(chacha20_block(chave_bytes, c, nonce))
+        c += 1
+    return [ct ^ k for ct, k in zip(ct_bytes, keystream[:len(ct_bytes)])]
+
+
 def cifrar_rfc8439_base256(
     mensagem_utf8: str,
     chave_64_hex: str,
     nonce_12bytes: list[int] | None = None,
     dados_associados: bytes | list[int] | str = b"",
 ) -> list[str]:
-    """
-    Baseline canónico: RFC 8439 ChaCha20-Poly1305 binário padrão sobre UTF-8,
-    seguido de codificação bijetiva 1 byte -> 1 palavra do léxico de cobertura (N=256).
-    """
+    """Baseline 1 (raw UTF-8): unmodified RFC 8439 on UTF-8 bytes + Base-256 cover words."""
     chave_bytes = normalizar_chave_256bits(chave_64_hex)
     nonce = gerar_nonce_96bits() if nonce_12bytes is None else list(nonce_12bytes)
-    plain_bytes = list(mensagem_utf8.encode("utf-8"))
-
-    keystream = []
-    c = 1
-    while len(keystream) < len(plain_bytes):
-        keystream.extend(chacha20_block(chave_bytes, c, nonce))
-        c += 1
-    ct_bytes = [p ^ k for p, k in zip(plain_bytes, keystream[:len(plain_bytes)])]
-
-    otk = derivar_chave_poly1305(chave_bytes, nonce)
-    aad_bytes = normalizar_dados_associados(dados_associados)
-    mac_data = construir_mac_data_rfc8439(aad_bytes, ct_bytes)
-    tag_bytes = poly1305_mac(mac_data, otk)
-
-    envelope_bytes = nonce + ct_bytes + tag_bytes
-    return [VOCABULARIO_COBERTURA_256[b] for b in envelope_bytes]
+    envelope = _rfc8439_seal_bytes(
+        list(mensagem_utf8.encode("utf-8")), chave_bytes, nonce, normalizar_dados_associados(dados_associados)
+    )
+    return [VOCABULARIO_COBERTURA_256[b] for b in envelope]
 
 
 def decifrar_rfc8439_base256(
@@ -584,35 +651,187 @@ def decifrar_rfc8439_base256(
     chave_64_hex: str,
     dados_associados: bytes | list[int] | str = b"",
 ) -> str:
-    """Decifra baseline RFC 8439 padrão codificado em léxico de cobertura (N=256)."""
-    if len(pacote_tokens) < 28:
-        raise ValueError("Pacote RFC 8439 Base-256 inválido (< 28 tokens).")
+    """Strict decryption for raw UTF-8 RFC 8439 + Base-256 baseline."""
     cob_map = MOTOR_COBERTURA_256.cob_para_id
     try:
-        raw = [cob_map[t.strip().lower()] for t in pacote_tokens]
+        raw = [cob_map[t] for t in pacote_tokens]
     except KeyError as exc:
-        raise ValueError(f"Token desconhecido no pacote RFC 8439 Base-256: {exc}") from exc
+        raise ValueError(f"Non-canonical or unknown token in RFC 8439 Base-256: {exc}") from exc
+    plain = _rfc8439_open_bytes(
+        raw, normalizar_chave_256bits(chave_64_hex), normalizar_dados_associados(dados_associados)
+    )
+    return bytes(plain).decode("utf-8")
 
-    nonce = raw[:12]
-    ct_bytes = raw[12:-16]
-    tag_esp = raw[-16:]
 
+def cifrar_rfc8439_indexed_base256(
+    mensagem: str,
+    chave_64_hex: str,
+    nonce_12bytes: list[int] | None = None,
+    dados_associados: bytes | list[int] | str = b"",
+) -> list[str]:
+    """Baseline 2 (fair apples-to-apples): unmodified RFC 8439 on 1-byte indices + Base-256 cover."""
+    palavras = mensagem.strip().lower().split()
+    try:
+        idx_bytes = [PALAVRA_PARA_ID[w] for w in palavras]
+    except KeyError as exc:
+        raise ValueError(f"Unknown operational word: {exc}") from exc
     chave_bytes = normalizar_chave_256bits(chave_64_hex)
-    otk = derivar_chave_poly1305(chave_bytes, nonce)
-    aad_bytes = normalizar_dados_associados(dados_associados)
-    mac_data = construir_mac_data_rfc8439(aad_bytes, ct_bytes)
-    tag_calc = poly1305_mac(mac_data, otk)
+    nonce = gerar_nonce_96bits() if nonce_12bytes is None else list(nonce_12bytes)
+    envelope = _rfc8439_seal_bytes(
+        idx_bytes, chave_bytes, nonce, normalizar_dados_associados(dados_associados)
+    )
+    return [VOCABULARIO_COBERTURA_256[b] for b in envelope]
 
-    if not constant_time_compare(tag_calc, tag_esp):
-        raise ValueError("Falha de Autenticação Poly1305 no baseline RFC 8439 Base-256!")
 
-    keystream = []
-    c = 1
-    while len(keystream) < len(ct_bytes):
-        keystream.extend(chacha20_block(chave_bytes, c, nonce))
-        c += 1
-    plain_bytes = bytes([ct ^ k for ct, k in zip(ct_bytes, keystream[:len(ct_bytes)])])
-    return plain_bytes.decode("utf-8")
+def decifrar_rfc8439_indexed_base256(
+    pacote_tokens: list[str],
+    chave_64_hex: str,
+    dados_associados: bytes | list[int] | str = b"",
+) -> str:
+    """Strict decryption for 1-byte indexed RFC 8439 + Base-256 baseline."""
+    cob_map = MOTOR_COBERTURA_256.cob_para_id
+    try:
+        raw = [cob_map[t] for t in pacote_tokens]
+    except KeyError as exc:
+        raise ValueError(f"Non-canonical or unknown token: {exc}") from exc
+    idx_bytes = _rfc8439_open_bytes(
+        raw, normalizar_chave_256bits(chave_64_hex), normalizar_dados_associados(dados_associados)
+    )
+    try:
+        return " ".join(ID_PARA_PALAVRA[i] for i in idx_bytes)
+    except KeyError as exc:
+        raise ValueError(f"Decrypted index out of operational vocabulary: {exc}") from exc
+
+
+def _pack_base_m(indices: list[int], base: int = N) -> list[int]:
+    """Exact base-M packing into 2-byte LE token count + minimal little-endian bytes."""
+    m = len(indices)
+    if m > 0xFFFF:
+        raise ValueError("Message exceeds 16-bit packed length header.")
+    val = 0
+    for idx in reversed(indices):
+        val = val * base + idx
+    nbytes = 0 if m == 0 else math.ceil(m * math.log2(base) / 8.0)
+    body = [(val >> (8 * i)) & 0xFF for i in range(nbytes)]
+    return [m & 0xFF, (m >> 8) & 0xFF] + body
+
+
+def _unpack_base_m(packed: list[int], base: int = N) -> list[int]:
+    """Inverse of _pack_base_m with strict range validation."""
+    if len(packed) < 2:
+        raise ValueError("Truncated packed payload.")
+    m = packed[0] | (packed[1] << 8)
+    expected_bytes = 0 if m == 0 else math.ceil(m * math.log2(base) / 8.0)
+    body = packed[2:]
+    if len(body) != expected_bytes:
+        raise ValueError("Invalid packed byte length.")
+    val = 0
+    for i, b in enumerate(body):
+        val |= (b << (8 * i))
+    if val >= (base ** m):
+        raise ValueError("Non-canonical packed integer overflow.")
+    out = []
+    for _ in range(m):
+        out.append(val % base)
+        val //= base
+    return out
+
+
+def cifrar_rfc8439_packed_base256(
+    mensagem: str,
+    chave_64_hex: str,
+    nonce_12bytes: list[int] | None = None,
+    dados_associados: bytes | list[int] | str = b"",
+) -> list[str]:
+    """Baseline 3 (compressed): unmodified RFC 8439 on exact base-20 packed bytes + Base-256 cover."""
+    palavras = mensagem.strip().lower().split()
+    try:
+        idx_bytes = [PALAVRA_PARA_ID[w] for w in palavras]
+    except KeyError as exc:
+        raise ValueError(f"Unknown operational word: {exc}") from exc
+    packed = _pack_base_m(idx_bytes, N)
+    chave_bytes = normalizar_chave_256bits(chave_64_hex)
+    nonce = gerar_nonce_96bits() if nonce_12bytes is None else list(nonce_12bytes)
+    envelope = _rfc8439_seal_bytes(
+        packed, chave_bytes, nonce, normalizar_dados_associados(dados_associados)
+    )
+    return [VOCABULARIO_COBERTURA_256[b] for b in envelope]
+
+
+def decifrar_rfc8439_packed_base256(
+    pacote_tokens: list[str],
+    chave_64_hex: str,
+    dados_associados: bytes | list[int] | str = b"",
+) -> str:
+    """Strict decryption for base-20 bit-packed RFC 8439 + Base-256 baseline."""
+    cob_map = MOTOR_COBERTURA_256.cob_para_id
+    try:
+        raw = [cob_map[t] for t in pacote_tokens]
+    except KeyError as exc:
+        raise ValueError(f"Non-canonical or unknown token: {exc}") from exc
+    packed = _rfc8439_open_bytes(
+        raw, normalizar_chave_256bits(chave_64_hex), normalizar_dados_associados(dados_associados)
+    )
+    indices = _unpack_base_m(packed, N)
+    return " ".join(ID_PARA_PALAVRA[i] for i in indices)
+
+
+def _encode_ascii(raw: bytes, encoding: str) -> bytes:
+    if encoding == "base64":
+        return base64.b64encode(raw)
+    if encoding == "base32":
+        return base64.b32encode(raw)
+    if encoding == "hex":
+        return raw.hex().encode("ascii")
+    raise ValueError(f"Unsupported ASCII encoding: {encoding}")
+
+
+def _decode_ascii(data: bytes, encoding: str) -> bytes:
+    if encoding == "base64":
+        return base64.b64decode(data, validate=True)
+    if encoding == "base32":
+        return base64.b32decode(data, casefold=False)
+    if encoding == "hex":
+        return bytes.fromhex(data.decode("ascii"))
+    raise ValueError(f"Unsupported ASCII encoding: {encoding}")
+
+
+def cifrar_rfc8439_ascii(
+    mensagem: str,
+    chave_64_hex: str,
+    nonce_12bytes: list[int] | None = None,
+    encoding: str = "base64",
+    indexed: bool = True,
+    dados_associados: bytes | list[int] | str = b"",
+) -> bytes:
+    """Baseline 4 (standard ASCII armor): unmodified RFC 8439 + Base64/Base32/Hex."""
+    if indexed:
+        plain = [PALAVRA_PARA_ID[w] for w in mensagem.strip().lower().split()]
+    else:
+        plain = list(mensagem.encode("utf-8"))
+    chave_bytes = normalizar_chave_256bits(chave_64_hex)
+    nonce = gerar_nonce_96bits() if nonce_12bytes is None else list(nonce_12bytes)
+    envelope = _rfc8439_seal_bytes(
+        plain, chave_bytes, nonce, normalizar_dados_associados(dados_associados)
+    )
+    return _encode_ascii(bytes(envelope), encoding)
+
+
+def decifrar_rfc8439_ascii(
+    payload: bytes,
+    chave_64_hex: str,
+    encoding: str = "base64",
+    indexed: bool = True,
+    dados_associados: bytes | list[int] | str = b"",
+) -> str:
+    """Decryption for standard ASCII-armored RFC 8439 baseline."""
+    raw = list(_decode_ascii(payload, encoding))
+    plain = _rfc8439_open_bytes(
+        raw, normalizar_chave_256bits(chave_64_hex), normalizar_dados_associados(dados_associados)
+    )
+    if indexed:
+        return " ".join(ID_PARA_PALAVRA[i] for i in plain)
+    return bytes(plain).decode("utf-8")
 
 
 # ==============================================================================
@@ -803,23 +1022,80 @@ def executar_testes():
         except ValueError:
             ok_rej = True
         assert ok_rej, f"Vulnerabilidade de maleabilidade em {nome_ataque}!"
-    print(" -> TESTE 4 PASSOU: Maleabilidade não-canónica (+2^96, +2^128) e OOV 100% bloqueadas em Z_20.")
+    # TESTE 4d: Rejeição estrita de maleabilidade wire-level (maiúsculas e espaços em Pre/CT/Tag)
+    wire_ok = " ".join(pkt_aad)
+    assert decifrar_aead_lexical(wire_ok, chave_64, dados_associados=aad) == mensagem
+    for desc_w, mutated in [
+        ("nonce uppercase", [pkt_aad[0].upper()] + pkt_aad[1:]),
+        ("tag leading space", pkt_aad[:-1] + [" " + pkt_aad[-1]]),
+        ("ciphertext uppercase", pkt_aad[:12] + [pkt_aad[12].upper()] + pkt_aad[13:]),
+        ("double space wire", wire_ok.replace(" ", "  ", 1)),
+    ]:
+        ok_w = False
+        try:
+            decifrar_aead_lexical(mutated, chave_64, dados_associados=aad)
+        except ValueError:
+            ok_w = True
+        assert ok_w, f"Falha anti-maleabilidade wire-level em {desc_w}!"
+    print(" -> TESTE 4 PASSOU: Maleabilidade não-canónica (+2^96, +2^128), OOV e case/whitespace 100% bloqueadas.")
 
-    # TESTE 5: Randomized Bucket Padding (Mitigação Real de Length Fingerprinting)
+    # TESTE 5: Bucket Padding Autenticado + Separação de Domínio (Padded vs Unpadded)
     pkt_curto = cifrar_aead_lexical("atacar norte", chave_64, pad_bucket=64)
     pkt_longo = cifrar_aead_lexical(mensagem, chave_64, pad_bucket=64)
-    assert len(pkt_curto) == len(pkt_longo) == 12 + 64 + 16  # 92 tokens idênticos!
+    assert len(pkt_curto) == len(pkt_longo) == 12 + 64 + 16  # 92 tokens idênticos (2 hdr + <=62 msg + pad)
     assert decifrar_aead_lexical(pkt_curto, chave_64, pad_bucket=64) == "atacar norte"
     assert decifrar_aead_lexical(pkt_longo, chave_64, pad_bucket=64) == mensagem
-    print(f" -> TESTE 5 PASSOU: Bucket Padding (B=64) uniformizou 2 e 8 palavras para exatamente {len(pkt_curto)} tokens.")
+    # Confusão de modo padded -> unpadded deve ser rejeitada pelo prefixo de domínio em AAD
+    mode_rejected = False
+    try:
+        decifrar_aead_lexical(pkt_curto, chave_64, pad_bucket=None)
+    except ValueError:
+        mode_rejected = True
+    assert mode_rejected, "Falha na separação de domínio padded vs unpadded!"
+    # Capacidade máxima B - 2 = 62 tokens (63 deve lançar ValueError)
+    cap_rejected = False
+    try:
+        cifrar_aead_lexical(" ".join(["atacar"] * 63), chave_64, pad_bucket=64)
+    except ValueError:
+        cap_rejected = True
+    assert cap_rejected, "Falha na guarda de capacidade útil B - 2!"
+    print(f" -> TESTE 5 PASSOU: Bucket Padding (B=64, útil=62) uniformizou para {len(pkt_curto)} tokens com separação de domínio.")
 
-    # TESTE 6: Baseline RFC 8439 Padrão + Codificação Base-256
+    # TESTE 6: Baselines RFC 8439 (UTF-8+B256, Indexed-1B+B256, Bit-Packed+B256, Base64/Base32/Hex)
     pkt_rfc_b256 = cifrar_rfc8439_base256(mensagem, chave_64, nonce_sessao_1, dados_associados=aad)
     assert decifrar_rfc8439_base256(pkt_rfc_b256, chave_64, dados_associados=aad) == mensagem
-    reducao_pct = (1.0 - (len(pkt_aad) / len(pkt_rfc_b256))) * 100.0
-    print(f" -> TESTE 6 PASSOU: Baseline RFC 8439+Base256 ({len(pkt_rfc_b256)} tokens) vs Lexical AEAD Z_256 ({len(pkt_aad)} tokens -> -{reducao_pct:.1f}% tokens).")
+    pkt_rfc_idx = cifrar_rfc8439_indexed_base256(mensagem, chave_64, nonce_sessao_1, dados_associados=aad)
+    assert decifrar_rfc8439_indexed_base256(pkt_rfc_idx, chave_64, dados_associados=aad) == mensagem
+    pkt_rfc_pack = cifrar_rfc8439_packed_base256(mensagem, chave_64, nonce_sessao_1, dados_associados=aad)
+    assert decifrar_rfc8439_packed_base256(pkt_rfc_pack, chave_64, dados_associados=aad) == mensagem
+    for enc in ("base64", "base32", "hex"):
+        arm_i = cifrar_rfc8439_ascii(mensagem, chave_64, nonce_sessao_1, encoding=enc, indexed=True, dados_associados=aad)
+        assert decifrar_rfc8439_ascii(arm_i, chave_64, encoding=enc, indexed=True, dados_associados=aad) == mensagem
+        arm_u = cifrar_rfc8439_ascii(mensagem, chave_64, nonce_sessao_1, encoding=enc, indexed=False, dados_associados=aad)
+        assert decifrar_rfc8439_ascii(arm_u, chave_64, encoding=enc, indexed=False, dados_associados=aad) == mensagem
+    print(
+        f" -> TESTE 6 PASSOU: Baselines RFC 8439 validados (UTF8+B256={len(pkt_rfc_b256)}, "
+        f"Idx+B256={len(pkt_rfc_idx)}, Pack+B256={len(pkt_rfc_pack)}, Ours={len(pkt_aad)} tok)."
+    )
 
-    print("\n[OK] Todos os 7 testes unitários e provas criptográficas passaram com 100% de sucesso.")
+    # TESTE 7: Known Answer Test (KAT) determinístico para reprodutibilidade independente
+    kat_key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    kat_nonce = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B]
+    kat_msg = "atacar norte amanha"
+    kat_aad = "kat-v2"
+    kat_pkt = cifrar_aead_lexical(kat_msg, kat_key, kat_nonce, dados_associados=kat_aad)
+    assert decifrar_aead_lexical(kat_pkt, kat_key, dados_associados=kat_aad) == kat_msg
+    print(f" -> TESTE 7 (KAT Z_256, {len(kat_pkt)} tok):")
+    print(f"    Pre(12) : {' '.join(kat_pkt[:12])}")
+    print(f"    CT (3)  : {' '.join(kat_pkt[12:-16])}")
+    print(f"    Tag(16) : {' '.join(kat_pkt[-16:])}")
+
+    # TESTE 8: Auditoria exaustiva da cota p_reject = (65536 mod N)/65536 em N in [2, 256]
+    max_r, max_n = max((((65536 % m) / 65536.0), m) for m in range(2, 257))
+    assert max_n == 241 and abs(max_r - 225 / 65536.0) < 1e-12
+    print(f" -> TESTE 8 PASSOU: Max p_reject (N in [2,256]) = {max_r*100:.4f}% em N={max_n} (cota <= 255/65536 = 0.3891%).")
+
+    print("\n[OK] Todos os 9 testes unitários (Testes 0 a 8) passaram com 100% de sucesso.")
 
 
 if __name__ == "__main__":

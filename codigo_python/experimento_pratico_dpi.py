@@ -20,10 +20,14 @@ from app import (
     cifrar_aead_lexical,
     decifrar_aead_lexical,
     cifrar_rfc8439_base256,
+    cifrar_rfc8439_indexed_base256,
+    cifrar_rfc8439_packed_base256,
+    cifrar_rfc8439_ascii,
 )
 from poly1305 import poly1305_mac, construir_mac_data_rfc8439
 
 WATCHLIST_OPERACIONAL = {"atacar", "evacuar", "reforcos", "combustivel", "recuar", "urgente"}
+DICIONARIO_VALIDO = set(VOCABULARIO) | set(VOCABULARIO_COBERTURA_256)
 
 
 # ------------------------------------------------------------------------------
@@ -51,24 +55,32 @@ def calcular_taxa_caracteres_imprimiveis(payload_bytes: bytes) -> float:
 
 def dpi_inspecao_heuristica(payload_bytes: bytes) -> dict[str, bool]:
     """
-    Avalia três regras heurísticas stateless típicas de perímetro:
+    Avalia quatro regras heurísticas stateless de perímetro:
       - F1 (Entropia de byte): H_b >= 6.8 bits/byte
       - F2 (Binário / não-imprimível): rho_print < 85%
       - F3 (Watchlist IDS de palavras-chave): presença de termos táticos sensíveis
+      - F4 (Validação lexical / dicionário): qualquer token fora do dicionário alfabético
+           (isola o nicho entre armaduras ASCII Base64/Base32/Hex e codificação lexical)
     """
     alerta_entropia = calcular_entropia_bytes(payload_bytes) >= 6.8
     alerta_binario = calcular_taxa_caracteres_imprimiveis(payload_bytes) < 0.85
     try:
-        texto = payload_bytes.decode("ascii").lower().split()
-        alerta_watchlist = any(w in WATCHLIST_OPERACIONAL for w in texto)
+        texto_raw = payload_bytes.decode("ascii")
+        tokens = texto_raw.lower().split()
+        alerta_watchlist = any(w in WATCHLIST_OPERACIONAL for w in tokens)
+        alerta_lexical = (len(tokens) == 0) or any(w not in DICIONARIO_VALIDO for w in tokens)
     except UnicodeDecodeError:
         alerta_watchlist = False
+        alerta_lexical = True
 
+    sinal_f13 = alerta_entropia or alerta_binario or alerta_watchlist
     return {
         "alerta_entropia": alerta_entropia,
         "alerta_binario": alerta_binario,
         "alerta_watchlist": alerta_watchlist,
-        "sinalizado_total": alerta_entropia or alerta_binario or alerta_watchlist,
+        "alerta_lexical": alerta_lexical,
+        "sinalizado_total": sinal_f13,
+        "sinalizado_f1_f4": sinal_f13 or alerta_lexical,
     }
 
 
@@ -117,8 +129,14 @@ def executar_regime(nome_regime: str, num_palavras: int, amostras: int, chave_64
     perfis_nomes = [
         "Plaintext Tactical",
         "Raw RFC 8439 Binary",
+        "RFC 8439 (UTF-8) + Base64",
+        "RFC 8439 (Indexed 1B) + Base64",
+        "RFC 8439 (Indexed 1B) + Base32",
+        "RFC 8439 (Indexed 1B) + Hex",
         "Lexical AEAD Z_20 (Legacy)",
         "RFC 8439 + Base-256 Cover",
+        "RFC 8439 (Indexed 1B) + Base-256",
+        "RFC 8439 (Bit-Packed) + Base-256",
         "Lexical AEAD Z_256 (Ours)",
     ]
     acum = {
@@ -128,7 +146,9 @@ def executar_regime(nome_regime: str, num_palavras: int, amostras: int, chave_64
             "f1_entropia": 0,
             "f2_binario": 0,
             "f3_watchlist": 0,
+            "f4_lexical": 0,
             "sinalizado_total": 0,
+            "sinalizado_f1_f4": 0,
             "bytes_total": 0,
             "tokens_total": 0,
             "latencia_us": [],
@@ -138,8 +158,6 @@ def executar_regime(nome_regime: str, num_palavras: int, amostras: int, chave_64
 
     for _ in range(amostras):
         msg = gerar_mensagem_operacional(num_palavras)
-        # Nonce determinístico via seed apenas para reprodutibilidade do ensaio;
-        # em produção app.cifrar_aead_lexical(msg, chave) usa os.urandom(12).
         nonce = [random.randint(0, 255) for _ in range(12)]
 
         # 1. Plaintext Tactical
@@ -148,40 +166,78 @@ def executar_regime(nome_regime: str, num_palavras: int, amostras: int, chave_64
         lat = (time.perf_counter_ns() - t0) / 1000.0
         _registar(acum["Plaintext Tactical"], pkt_plain, num_palavras, lat)
 
-        # 2. Raw RFC 8439 Binary (WireGuard-style payload)
+        # 2. Raw RFC 8439 Binary
         t0 = time.perf_counter_ns()
         pkt_bin = gerar_pacote_rfc8439_binario(chave_bytes, nonce, msg)
         lat = (time.perf_counter_ns() - t0) / 1000.0
         _registar(acum["Raw RFC 8439 Binary"], pkt_bin, 0, lat)
 
-        # 3. Lexical AEAD Z_20 (Legacy Tactical Vocab)
+        # 3. RFC 8439 (UTF-8) + Base64
+        t0 = time.perf_counter_ns()
+        pkt_u_b64 = cifrar_rfc8439_ascii(msg, chave_64, nonce, encoding="base64", indexed=False)
+        lat = (time.perf_counter_ns() - t0) / 1000.0
+        _registar(acum["RFC 8439 (UTF-8) + Base64"], pkt_u_b64, 0, lat)
+
+        # 4. RFC 8439 (Indexed 1B) + Base64
+        t0 = time.perf_counter_ns()
+        pkt_i_b64 = cifrar_rfc8439_ascii(msg, chave_64, nonce, encoding="base64", indexed=True)
+        lat = (time.perf_counter_ns() - t0) / 1000.0
+        _registar(acum["RFC 8439 (Indexed 1B) + Base64"], pkt_i_b64, 0, lat)
+
+        # 5. RFC 8439 (Indexed 1B) + Base32
+        t0 = time.perf_counter_ns()
+        pkt_i_b32 = cifrar_rfc8439_ascii(msg, chave_64, nonce, encoding="base32", indexed=True)
+        lat = (time.perf_counter_ns() - t0) / 1000.0
+        _registar(acum["RFC 8439 (Indexed 1B) + Base32"], pkt_i_b32, 0, lat)
+
+        # 6. RFC 8439 (Indexed 1B) + Hex
+        t0 = time.perf_counter_ns()
+        pkt_i_hex = cifrar_rfc8439_ascii(msg, chave_64, nonce, encoding="hex", indexed=True)
+        lat = (time.perf_counter_ns() - t0) / 1000.0
+        _registar(acum["RFC 8439 (Indexed 1B) + Hex"], pkt_i_hex, 0, lat)
+
+        # 7. Lexical AEAD Z_20 (Legacy Tactical Vocab)
         t0 = time.perf_counter_ns()
         toks_20 = MOTOR_TATICO_20.cifrar(msg, chave_64, nonce)
-        pkt_20 = " ".join(toks_20).encode("utf-8")
+        pkt_20 = " ".join(toks_20).encode("ascii")
         lat = (time.perf_counter_ns() - t0) / 1000.0
         _registar(acum["Lexical AEAD Z_20 (Legacy)"], pkt_20, len(toks_20), lat)
 
-        # 4. Baseline: Standard RFC 8439 + Base-256 Cover Encoding
+        # 8. RFC 8439 (UTF-8) + Base-256 Cover
         t0 = time.perf_counter_ns()
         toks_b256 = cifrar_rfc8439_base256(msg, chave_64, nonce)
-        pkt_b256 = " ".join(toks_b256).encode("utf-8")
+        pkt_b256 = " ".join(toks_b256).encode("ascii")
         lat = (time.perf_counter_ns() - t0) / 1000.0
         _registar(acum["RFC 8439 + Base-256 Cover"], pkt_b256, len(toks_b256), lat)
 
-        # 5. Proposed: Lexical AEAD Z_256 (Decoupled Benign Cover Lexicon)
+        # 9. Fair apples-to-apples baseline: RFC 8439 (Indexed 1B) + Base-256 Cover
+        t0 = time.perf_counter_ns()
+        toks_idx = cifrar_rfc8439_indexed_base256(msg, chave_64, nonce)
+        pkt_idx = " ".join(toks_idx).encode("ascii")
+        lat = (time.perf_counter_ns() - t0) / 1000.0
+        _registar(acum["RFC 8439 (Indexed 1B) + Base-256"], pkt_idx, len(toks_idx), lat)
+
+        # 10. Compressed baseline: RFC 8439 (Bit-Packed base-20) + Base-256 Cover
+        t0 = time.perf_counter_ns()
+        toks_pack = cifrar_rfc8439_packed_base256(msg, chave_64, nonce)
+        pkt_pack = " ".join(toks_pack).encode("ascii")
+        lat = (time.perf_counter_ns() - t0) / 1000.0
+        _registar(acum["RFC 8439 (Bit-Packed) + Base-256"], pkt_pack, len(toks_pack), lat)
+
+        # 11. Proposed: Lexical AEAD Z_256 (Decoupled Benign Cover Lexicon)
         t0 = time.perf_counter_ns()
         toks_256 = cifrar_aead_lexical(msg, chave_64, nonce)
-        pkt_256 = " ".join(toks_256).encode("utf-8")
+        pkt_256 = " ".join(toks_256).encode("ascii")
         lat = (time.perf_counter_ns() - t0) / 1000.0
         _registar(acum["Lexical AEAD Z_256 (Ours)"], pkt_256, len(toks_256), lat)
 
     resumo = {}
     print(f"\n--- {nome_regime} ({num_palavras} palavras/msg, {amostras} pacotes/perfil) ---")
     print(
-        f"{'Perfil':<27} | {'H_b':>6} | {'Print%':>6} | {'Size(B)':>7} | {'Tok':>4} | "
-        f"{'F1:Ent':>6} | {'F2:Bin':>6} | {'F3:IDS':>6} | {'Evade%':>6} | {'Lat(us)':>7}"
+        f"{'Perfil':<33} | {'H_b':>6} | {'Print%':>6} | {'Size(B)':>7} | {'Tok':>4} | "
+        f"{'F1':>5} | {'F2':>5} | {'F3':>5} | {'F4':>5} | {'Ev1-3':>6} | {'Ev1-4':>6} | {'Lat(us)':>7}"
     )
-    print("-" * 112)
+    print("-" * 126)
 
     for nome in perfis_nomes:
         d = acum[nome]
@@ -192,8 +248,11 @@ def executar_regime(nome_regime: str, num_palavras: int, amostras: int, chave_64
         f1 = (d["f1_entropia"] / amostras) * 100.0
         f2 = (d["f2_binario"] / amostras) * 100.0
         f3 = (d["f3_watchlist"] / amostras) * 100.0
+        f4 = (d["f4_lexical"] / amostras) * 100.0
         det = (d["sinalizado_total"] / amostras) * 100.0
+        det4 = (d["sinalizado_f1_f4"] / amostras) * 100.0
         evasao = 100.0 - det
+        evasao4 = 100.0 - det4
         lat_m = sum(d["latencia_us"]) / amostras
 
         resumo[nome] = {
@@ -204,14 +263,16 @@ def executar_regime(nome_regime: str, num_palavras: int, amostras: int, chave_64
             "alerta_f1_entropia_pct": f1,
             "alerta_f2_binario_pct": f2,
             "alerta_f3_watchlist_pct": f3,
+            "alerta_f4_lexical_pct": f4,
             "taxa_detecao_total_pct": det,
             "taxa_evasao_pct": evasao,
+            "taxa_evasao_f1_f4_pct": evasao4,
             "latencia_us": lat_m,
         }
         tok_str = f"{tam_t:4.0f}" if tam_t > 0 else "  --"
         print(
-            f"{nome:<27} | {media_h:6.4f} | {media_p:5.1f}% | {tam_b:7.1f} | {tok_str} | "
-            f"{f1:5.1f}% | {f2:5.1f}% | {f3:5.1f}% | {evasao:5.1f}% | {lat_m:7.1f}"
+            f"{nome:<33} | {media_h:6.4f} | {media_p:5.1f}% | {tam_b:7.1f} | {tok_str} | "
+            f"{f1:4.0f}% | {f2:4.0f}% | {f3:4.0f}% | {f4:4.0f}% | {evasao:5.1f}% | {evasao4:5.1f}% | {lat_m:7.1f}"
         )
 
     return resumo
@@ -232,99 +293,138 @@ def _registar(dest: dict, pkt: bytes, num_tokens: int, lat_us: float) -> None:
         dest["f2_binario"] += 1
     if r["alerta_watchlist"]:
         dest["f3_watchlist"] += 1
+    if r["alerta_lexical"]:
+        dest["f4_lexical"] += 1
     if r["sinalizado_total"]:
         dest["sinalizado_total"] += 1
+    if r["sinalizado_f1_f4"]:
+        dest["sinalizado_f1_f4"] += 1
 
 
-def executar_testes_tamper(chave_64: str, por_categoria: int = 250) -> dict[str, int]:
+def executar_testes_tamper(chave_64: str) -> dict[str, int]:
     """
-    Avalia 1.000 tentativas de adulteração em 4 vetores de ataque distintos (250 cada):
-    1. Mutação no ciphertext; 2. Mutação no preâmbulo Nonce;
-    3. Mutação na Tag Poly1305; 4. Adulteração de AAD / Injeção OOV / Overflow Não-Canónico.
+    Avalia exatamente 1.000 tentativas de adulteração em 7 classes explícitas e sem ambiguidade:
+      - 200 mutações de ciphertext (N=256)
+      - 200 mutações de preâmbulo de nonce (N=256)
+      - 200 mutações de sufixo de tag Poly1305 (N=256)
+      - 100 modificações de AAD (N=256)
+      - 100 injeções fora do vocabulário OOV (N=256)
+      - 100 overflows não-canónicos em N=20 (50 nonce +2^96 + 50 tag +2^128)
+      - 100 mutações wire-level de capitalização/espaços em N=256 (50 uppercase + 50 whitespace)
     """
     aad_legit = "canal=tatico;versao=2"
-    contadores = {
-        "ciphertext_rejeitados": 0,
-        "nonce_rejeitados": 0,
-        "tag_rejeitados": 0,
-        "aad_e_canonico_rejeitados": 0,
-        "total_por_categoria": por_categoria,
+    cont = {
+        "ciphertext_n256_rej": 0, "ciphertext_n256_tot": 200,
+        "nonce_n256_rej": 0, "nonce_n256_tot": 200,
+        "tag_n256_rej": 0, "tag_n256_tot": 200,
+        "aad_n256_rej": 0, "aad_n256_tot": 100,
+        "oov_n256_rej": 0, "oov_n256_tot": 100,
+        "overflow_nonce_2p96_n20_rej": 0, "overflow_nonce_2p96_n20_tot": 50,
+        "overflow_tag_2p128_n20_rej": 0, "overflow_tag_2p128_n20_tot": 50,
+        "wire_case_n256_rej": 0, "wire_case_n256_tot": 50,
+        "wire_whitespace_n256_rej": 0, "wire_whitespace_n256_tot": 50,
     }
 
-    for i in range(por_categoria):
+    def _expect_reject(fn) -> int:
+        try:
+            fn()
+            return 0
+        except ValueError:
+            return 1
+
+    for _ in range(200):
         msg = gerar_mensagem_operacional(6)
         nonce = [random.randint(0, 255) for _ in range(12)]
         pkt = cifrar_aead_lexical(msg, chave_64, nonce, dados_associados=aad_legit)
 
-        # Vetor 1: Ciphertext
-        c1 = list(pkt)
-        idx = random.randint(12, len(c1) - 17)
+        c1 = list(pkt); idx = random.randint(12, len(c1) - 17)
         c1[idx] = "abacate" if c1[idx] != "abacate" else "abelha"
-        try:
-            decifrar_aead_lexical(c1, chave_64, dados_associados=aad_legit)
-        except ValueError:
-            contadores["ciphertext_rejeitados"] += 1
+        cont["ciphertext_n256_rej"] += _expect_reject(lambda: decifrar_aead_lexical(c1, chave_64, dados_associados=aad_legit))
 
-        # Vetor 2: Nonce preamble
-        c2 = list(pkt)
-        idx = random.randint(0, 11)
+        c2 = list(pkt); idx = random.randint(0, 11)
         c2[idx] = "abacate" if c2[idx] != "abacate" else "abelha"
-        try:
-            decifrar_aead_lexical(c2, chave_64, dados_associados=aad_legit)
-        except ValueError:
-            contadores["nonce_rejeitados"] += 1
+        cont["nonce_n256_rej"] += _expect_reject(lambda: decifrar_aead_lexical(c2, chave_64, dados_associados=aad_legit))
 
-        # Vetor 3: Poly1305 tag suffix
-        c3 = list(pkt)
-        idx = random.randint(len(c3) - 16, len(c3) - 1)
+        c3 = list(pkt); idx = random.randint(len(c3) - 16, len(c3) - 1)
         c3[idx] = "abacate" if c3[idx] != "abacate" else "abelha"
-        try:
-            decifrar_aead_lexical(c3, chave_64, dados_associados=aad_legit)
-        except ValueError:
-            contadores["tag_rejeitados"] += 1
+        cont["tag_n256_rej"] += _expect_reject(lambda: decifrar_aead_lexical(c3, chave_64, dados_associados=aad_legit))
 
-        # Vetor 4: Alterna entre AAD adulterado, OOV e Overflow Não-Canónico N=20 (+2^96)
-        if i % 3 == 0:
-            try:
-                decifrar_aead_lexical(pkt, chave_64, dados_associados="canal=atacante;versao=2")
-            except ValueError:
-                contadores["aad_e_canonico_rejeitados"] += 1
-        elif i % 3 == 1:
-            c4 = list(pkt)
-            c4[0] = "token_fora_vocab"
-            try:
-                decifrar_aead_lexical(c4, chave_64, dados_associados=aad_legit)
-            except ValueError:
-                contadores["aad_e_canonico_rejeitados"] += 1
-        else:
-            p20 = MOTOR_TATICO_20.cifrar(msg, chave_64, nonce)
-            val_n = sum(b << (8 * j) for j, b in enumerate(nonce)) + (1 << 96)
-            forged = []
-            tmp = val_n
-            for _ in range(MOTOR_TATICO_20.len_nonce_tokens):
-                forged.append(VOCABULARIO[tmp % 20])
-                tmp //= 20
-            try:
-                MOTOR_TATICO_20.decifrar(forged + p20[23:], chave_64)
-            except ValueError:
-                contadores["aad_e_canonico_rejeitados"] += 1
+    for _ in range(100):
+        msg = gerar_mensagem_operacional(6)
+        nonce = [random.randint(0, 255) for _ in range(12)]
+        pkt = cifrar_aead_lexical(msg, chave_64, nonce, dados_associados=aad_legit)
+        cont["aad_n256_rej"] += _expect_reject(lambda: decifrar_aead_lexical(pkt, chave_64, dados_associados="canal=atacante;versao=2"))
+        c_oov = list(pkt); c_oov[random.randrange(len(c_oov))] = "token_fora_vocab"
+        cont["oov_n256_rej"] += _expect_reject(lambda: decifrar_aead_lexical(c_oov, chave_64, dados_associados=aad_legit))
 
-    return contadores
+    for _ in range(50):
+        msg = gerar_mensagem_operacional(6)
+        nonce = [random.randint(0, 255) for _ in range(12)]
+        p20 = MOTOR_TATICO_20.cifrar(msg, chave_64, nonce)
+        # Nonce + 2^96 em N=20
+        val_n = sum(b << (8 * j) for j, b in enumerate(nonce)) + (1 << 96)
+        fn_toks = []
+        tmp = val_n
+        for _ in range(MOTOR_TATICO_20.len_nonce_tokens):
+            fn_toks.append(VOCABULARIO[tmp % 20]); tmp //= 20
+        cont["overflow_nonce_2p96_n20_rej"] += _expect_reject(lambda: MOTOR_TATICO_20.decifrar(fn_toks + p20[23:], chave_64))
+        # Tag + 2^128 em N=20
+        tag_raw = MOTOR_TATICO_20.tokens_para_tag(p20[-30:])
+        val_t = sum(b << (8 * j) for j, b in enumerate(tag_raw)) + (1 << 128)
+        ft_toks = []
+        tmp = val_t
+        for _ in range(MOTOR_TATICO_20.len_tag_tokens):
+            ft_toks.append(VOCABULARIO[tmp % 20]); tmp //= 20
+        cont["overflow_tag_2p128_n20_rej"] += _expect_reject(lambda: MOTOR_TATICO_20.decifrar(p20[:-30] + ft_toks, chave_64))
+
+        # Wire-level case e whitespace mutations em N=256
+        pkt = cifrar_aead_lexical(msg, chave_64, nonce, dados_associados=aad_legit)
+        c_case = list(pkt); pos = random.choice([0, 12, len(pkt) - 1])
+        c_case[pos] = c_case[pos].upper()
+        cont["wire_case_n256_rej"] += _expect_reject(lambda: decifrar_aead_lexical(c_case, chave_64, dados_associados=aad_legit))
+        wire_ws = " ".join(pkt).replace(" ", "  ", 1)
+        cont["wire_whitespace_n256_rej"] += _expect_reject(lambda: decifrar_aead_lexical(wire_ws, chave_64, dados_associados=aad_legit))
+
+    total_rej = sum(v for k, v in cont.items() if k.endswith("_rej"))
+    total_tot = sum(v for k, v in cont.items() if k.endswith("_tot"))
+    cont["total_rejeitados"] = total_rej
+    cont["total_ensaios"] = total_tot
+    return cont
+
+
+def _roc_auc(pos_scores: list[float], neg_scores: list[float]) -> float:
+    """ROC AUC exata via estatística Mann-Whitney U (maior score = classe positiva AEAD)."""
+    combined = [(s, 1) for s in pos_scores] + [(s, 0) for s in neg_scores]
+    combined.sort(key=lambda x: x[0])
+    n_pos = len(pos_scores)
+    n_neg = len(neg_scores)
+    rank_sum = 0.0
+    i = 0
+    while i < len(combined):
+        j = i
+        while j < len(combined) and combined[j][0] == combined[i][0]:
+            j += 1
+        avg_rank = 0.5 * (i + 1 + j)
+        pos_in_tie = sum(1 for k in range(i, j) if combined[k][1] == 1)
+        rank_sum += pos_in_tie * avg_rank
+        i = j
+    u = rank_sum - n_pos * (n_pos + 1) / 2.0
+    return u / (n_pos * n_neg)
 
 
 def executar_redteam_zipf(chave_64: str, trials: int = 1000) -> dict:
     """
-    Auto-ataque red-team: detetor estatístico de razão de verosimilhança (LLR) entre
-    um modelo de prosa Zipf (s=1) sobre o léxico de cobertura e o modelo uniforme.
-    Tráfego 'natural' é um PROXY sintético Zipf (não corpus real); o fluxo Lexical AEAD
-    é uniforme por construção. Mede acerto do atacante em função da janela W de tokens.
+    Auto-ataque red-team: teste de razão de verosimilhança (LLR, limiar tau = 0.0, priores iguais)
+    entre modelo de prosa Zipf (s=1) com ordenação de ranks conhecida e modelo uniforme (N=256).
+    Reporta TPR, TNR, acurácia global e ROC AUC.
     """
     cob = VOCABULARIO_COBERTURA_256
     n = len(cob)
     pesos = [1.0 / (r + 1) for r in range(n)]
     z = sum(pesos)
     p_zipf = [w / z for w in pesos]
-    log_ratio = [math.log(p_zipf[i] * n) for i in range(n)]  # log(P_zipf/P_unif)
+    # score s = log(P_unif / P_zipf); positivo favorece AEAD uniforme
+    log_unif_over_zipf = [-math.log(p_zipf[i] * n) for i in range(n)]
     cum = []
     acc = 0.0
     for p in p_zipf:
@@ -345,32 +445,37 @@ def executar_redteam_zipf(chave_64: str, trials: int = 1000) -> dict:
     idx_cob = MOTOR_OPTIMO_256.cob_para_id
     res = {}
     for w in (10, 20, 40, 88):
+        aead_scores, zipf_scores = [], []
         acertos_aead = 0
         acertos_prosa = 0
         for _ in range(trials):
-            # Pacote AEAD com exatamente w tokens totais (28 de metadados => w-28 payload; usa janela dos w primeiros)
             msg = gerar_mensagem_operacional(60)
             toks = cifrar_aead_lexical(msg, chave_64, [random.randint(0, 255) for _ in range(12)])
-            janela = toks[:w]
-            llr = sum(log_ratio[idx_cob[t]] for t in janela)
-            if llr < 0:  # mais verosímil uniforme => classificado como cifrado
+            sc_a = sum(log_unif_over_zipf[idx_cob[t]] for t in toks[:w])
+            aead_scores.append(sc_a)
+            if sc_a > 0.0:
                 acertos_aead += 1
             prosa = [amostra_zipf() for _ in range(w)]
-            llr_p = sum(log_ratio[i] for i in prosa)
-            if llr_p >= 0:  # classificado corretamente como prosa
+            sc_z = sum(log_unif_over_zipf[i] for i in prosa)
+            zipf_scores.append(sc_z)
+            if sc_z <= 0.0:
                 acertos_prosa += 1
+        tpr = acertos_aead / trials * 100.0
+        tnr = acertos_prosa / trials * 100.0
         res[str(w)] = {
-            "tpr_detecao_aead_pct": acertos_aead / trials * 100.0,
-            "tnr_prosa_pct": acertos_prosa / trials * 100.0,
+            "threshold_tau": 0.0,
+            "tpr_detecao_aead_pct": tpr,
+            "tnr_prosa_pct": tnr,
+            "accuracy_pct": 0.5 * (tpr + tnr),
+            "roc_auc": _roc_auc(aead_scores, zipf_scores),
         }
     return res
 
 
 def executar_loopback_udp(chave_64: str, chave_bytes: list[int], num_pkts: int = 300, palavras: int = 60) -> dict:
     """
-    Transporte real em socket UDP loopback (127.0.0.1, stdlib): envia pacotes de 3 perfis,
-    recebe do kernel e aplica filtros F1-F3 sobre os datagramas recebidos.
-    MTU de payload UDP/IPv4 Ethernet = 1472 B (acima => fragmentaria em rede real; o loopback macOS tem MTU maior).
+    Transporte em socket UDP loopback (127.0.0.1, lo0 MTU=16384 B no macOS):
+    verifica serialização/receção de 6 perfis e compara comprimento face ao limite Ethernet UDP/IPv4 (1472 B).
     """
     import socket
 
@@ -379,16 +484,26 @@ def executar_loopback_udp(chave_64: str, chave_bytes: list[int], num_pkts: int =
     rx.settimeout(2.0)
     addr = rx.getsockname()
     tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    perfis = {"Raw RFC 8439 Binary": 0, "RFC 8439 + Base-256 Cover": 0, "Lexical AEAD Z_256 (Ours)": 0}
-    out = {k: {"recebidos": 0, "sinalizados": 0, "acima_mtu_1472": 0} for k in perfis}
+    nomes = [
+        "Plaintext Tactical",
+        "Raw RFC 8439 Binary",
+        "RFC 8439 (Indexed 1B) + Base64",
+        "RFC 8439 + Base-256 Cover",
+        "RFC 8439 (Indexed 1B) + Base-256",
+        "Lexical AEAD Z_256 (Ours)",
+    ]
+    out = {k: {"recebidos": 0, "sinalizados_f1_f3": 0, "sinalizados_f1_f4": 0, "acima_mtu_1472": 0} for k in nomes}
     random.seed(7)
     for _ in range(num_pkts):
         msg = gerar_mensagem_operacional(palavras)
         nonce = [random.randint(0, 255) for _ in range(12)]
         pkts = {
+            "Plaintext Tactical": msg.encode("utf-8"),
             "Raw RFC 8439 Binary": gerar_pacote_rfc8439_binario(chave_bytes, nonce, msg),
-            "RFC 8439 + Base-256 Cover": " ".join(cifrar_rfc8439_base256(msg, chave_64, nonce)).encode("utf-8"),
-            "Lexical AEAD Z_256 (Ours)": " ".join(cifrar_aead_lexical(msg, chave_64, nonce)).encode("utf-8"),
+            "RFC 8439 (Indexed 1B) + Base64": cifrar_rfc8439_ascii(msg, chave_64, nonce, encoding="base64", indexed=True),
+            "RFC 8439 + Base-256 Cover": " ".join(cifrar_rfc8439_base256(msg, chave_64, nonce)).encode("ascii"),
+            "RFC 8439 (Indexed 1B) + Base-256": " ".join(cifrar_rfc8439_indexed_base256(msg, chave_64, nonce)).encode("ascii"),
+            "Lexical AEAD Z_256 (Ours)": " ".join(cifrar_aead_lexical(msg, chave_64, nonce)).encode("ascii"),
         }
         for nome, pkt in pkts.items():
             tx.sendto(pkt, addr)
@@ -396,17 +511,20 @@ def executar_loopback_udp(chave_64: str, chave_bytes: list[int], num_pkts: int =
             out[nome]["recebidos"] += 1
             if len(data) > 1472:
                 out[nome]["acima_mtu_1472"] += 1
-            if dpi_inspecao_heuristica(data)["sinalizado_total"]:
-                out[nome]["sinalizados"] += 1
+            insp = dpi_inspecao_heuristica(data)
+            if insp["sinalizado_total"]:
+                out[nome]["sinalizados_f1_f3"] += 1
+            if insp["sinalizado_f1_f4"]:
+                out[nome]["sinalizados_f1_f4"] += 1
     rx.close()
     tx.close()
     return out
 
 
 def executar_experimento_dpi(amostras_por_perfil: int = 1000):
-    print("=" * 112)
-    print(f" SIMULAÇÃO EMPÍRICA DE FILTROS HEURÍSTICOS DPI ({amostras_por_perfil} PACOTES/PERFIL EM 2 REGIMES)")
-    print("=" * 112)
+    print("=" * 126)
+    print(f" SIMULAÇÃO EMPÍRICA DE FILTROS HEURÍSTICOS DPI ({amostras_por_perfil} PACOTES/PERFIL x 11 PERFIS x 2 REGIMES = 22.000 PACOTES)")
+    print("=" * 126)
 
     chave_64 = "47a5ccbb7e65e5f6074670814f33529a660c05903d66839e35d8f512d46b94b1"
     chave_bytes = normalizar_chave_256bits(chave_64)
@@ -416,29 +534,30 @@ def executar_experimento_dpi(amostras_por_perfil: int = 1000):
     res_longo = executar_regime("REGIME B: Relatórios Operacionais Extensos", 60, amostras_por_perfil, chave_64, chave_bytes)
 
     redteam = executar_redteam_zipf(chave_64, trials=1000)
-    print("\n[+] RED-TEAM: DETETOR LLR ZIPF vs UNIFORME (1.000 tentativas por janela W)")
+    print("\n[+] RED-TEAM: DETETOR LLR ZIPF vs UNIFORME (tau=0.0, rank conhecido, 1.000 ensaios/janela)")
     for w, r in redteam.items():
-        print(f" -> W={w:>2} tokens: deteção do fluxo AEAD = {r['tpr_detecao_aead_pct']:5.1f}% | prosa Zipf corretamente aceite = {r['tnr_prosa_pct']:5.1f}%")
+        print(f" -> W={w:>2}: TPR={r['tpr_detecao_aead_pct']:5.1f}% | TNR={r['tnr_prosa_pct']:5.1f}% | "
+              f"Acc={r['accuracy_pct']:5.2f}% | ROC AUC={r['roc_auc']:.5f}")
 
     loop = executar_loopback_udp(chave_64, chave_bytes, num_pkts=300, palavras=60)
-    print("\n[+] TRANSPORTE UDP LOOPBACK REAL (300 datagramas/perfil, 60 palavras):")
+    print("\n[+] TRANSPORTE UDP LOOPBACK (300 datagramas/perfil, 60 palavras; lo0 sem fragmentação real):")
     for nome, r in loop.items():
-        print(f" -> {nome:<27}: recebidos={r['recebidos']} | sinalizados F1-F3={r['sinalizados']} | > 1472 B (fragmentaria)={r['acima_mtu_1472']}")
+        print(f" -> {nome:<33}: rx={r['recebidos']} | F1-F3={r['sinalizados_f1_f3']:3d} | "
+              f"F1-F4={r['sinalizados_f1_f4']:3d} | >1472B={r['acima_mtu_1472']:3d}")
 
-    tamper = executar_testes_tamper(chave_64, por_categoria=250)
-    total_rej = (
-        tamper["ciphertext_rejeitados"]
-        + tamper["nonce_rejeitados"]
-        + tamper["tag_rejeitados"]
-        + tamper["aad_e_canonico_rejeitados"]
-    )
-    total_trials = tamper["total_por_categoria"] * 4
-    print("\n[+] AVALIAÇÃO INTEGRAL DE INTEGRIDADE ANTI-ADULTERAÇÃO (4 VETORES DE ATAQUE):")
-    print(f" -> Ciphertext : {tamper['ciphertext_rejeitados']}/{tamper['total_por_categoria']}")
-    print(f" -> Nonce Pre. : {tamper['nonce_rejeitados']}/{tamper['total_por_categoria']}")
-    print(f" -> Tag Suffix : {tamper['tag_rejeitados']}/{tamper['total_por_categoria']}")
-    print(f" -> AAD/OOV/NC : {tamper['aad_e_canonico_rejeitados']}/{tamper['total_por_categoria']}")
-    print(f" -> TOTAL      : {total_rej}/{total_trials} ({(total_rej / total_trials) * 100.0:.1f}%)")
+    tamper = executar_testes_tamper(chave_64)
+    print("\n[+] AVALIAÇÃO INTEGRAL DE INTEGRIDADE ANTI-ADULTERAÇÃO (1.000 ENSAIOS, 7 CLASSES EXPLÍCITAS):")
+    print(f" -> Ciphertext (N=256)          : {tamper['ciphertext_n256_rej']}/{tamper['ciphertext_n256_tot']}")
+    print(f" -> Nonce preamble (N=256)      : {tamper['nonce_n256_rej']}/{tamper['nonce_n256_tot']}")
+    print(f" -> Poly1305 tag (N=256)        : {tamper['tag_n256_rej']}/{tamper['tag_n256_tot']}")
+    print(f" -> AAD modification (N=256)    : {tamper['aad_n256_rej']}/{tamper['aad_n256_tot']}")
+    print(f" -> OOV injection (N=256)       : {tamper['oov_n256_rej']}/{tamper['oov_n256_tot']}")
+    print(f" -> Non-canonical +2^96 (N=20)  : {tamper['overflow_nonce_2p96_n20_rej']}/{tamper['overflow_nonce_2p96_n20_tot']}")
+    print(f" -> Non-canonical +2^128 (N=20) : {tamper['overflow_tag_2p128_n20_rej']}/{tamper['overflow_tag_2p128_n20_tot']}")
+    print(f" -> Wire uppercase (N=256)      : {tamper['wire_case_n256_rej']}/{tamper['wire_case_n256_tot']}")
+    print(f" -> Wire double-space (N=256)   : {tamper['wire_whitespace_n256_rej']}/{tamper['wire_whitespace_n256_tot']}")
+    print(f" -> TOTAL                       : {tamper['total_rejeitados']}/{tamper['total_ensaios']} "
+          f"({tamper['total_rejeitados']/tamper['total_ensaios']*100.0:.1f}%)")
 
     out_path = Path(__file__).resolve().parent / "resultado_experimento_dpi.json"
     dados_relatorio = {
